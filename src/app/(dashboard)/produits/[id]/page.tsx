@@ -17,6 +17,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
+import { coteMensuelle } from "@/lib/cote-revendeur";
 
 // Fiche produit : qui utilise ce produit ? Liste tous les services (donc tous
 // les clients) rattachés, avec quantité, prix et échéance.
@@ -92,7 +93,7 @@ export default async function ProduitPage({ params }: Props) {
           notes: true,
           domain: { select: { name: true, endClientName: true, principal: true } },
           lastQbInvoiceNo: true,
-          client: { select: { id: true, companyName: true, isReseller: true } },
+          client: { select: { id: true, companyName: true, isReseller: true, reseller: { select: { companyName: true, resellerFee: true } } } },
         },
       },
     },
@@ -121,9 +122,11 @@ export default async function ProduitPage({ params }: Props) {
   for (const s of active) {
     licences += s.quantity;
     if (s.billingMode !== "INDIRECT") continue;
-    revenueMonthly += (Number(s.unitPrice) * s.quantity) / months;
+    // Net de la cote du revendeur du client (voir lib/cote-revendeur).
+    const cote = coteMensuelle(product.division, s.quantity, s.client.reseller?.resellerFee);
+    revenueMonthly += (Number(s.unitPrice) * s.quantity) / months - cote;
     profitMonthly +=
-      ((Number(s.unitPrice) - Number(s.unitCost)) * s.quantity) / months;
+      ((Number(s.unitPrice) - Number(s.unitCost)) * s.quantity) / months - cote;
   }
 
   profitMonthly -= fixedMonthly;
@@ -302,6 +305,11 @@ export default async function ProduitPage({ params }: Props) {
                         title={`Facturé à ${s.client.companyName} (revendeur)`}
                       >
                         via {s.client.companyName}
+                      </span>
+                    )}
+                    {s.client.reseller && (
+                      <span className="text-muted-foreground" title="Facturé via ce revendeur">
+                        via {s.client.reseller.companyName}
                       </span>
                     )}
                     {s.status !== "ACTIF" && (

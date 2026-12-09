@@ -12,6 +12,7 @@ import { CarteOrdonnee, OrdreFige } from "@/components/ordre-fige";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { coteParLicence } from "@/lib/cote-revendeur";
 
 export const metadata: Metadata = { title: "Services" };
 
@@ -89,7 +90,7 @@ export default async function ServicesPage({
         status: true, renewalDate: true,
         lastQbInvoiceNo: true, lastQbInvoiceRealm: true, lastItcloudInvoiceNo: true, notes: true,
         billingMode: true, monthlyBilling: true,
-        client: { select: { id: true, companyName: true, urgencyDays: true, isReseller: true } },
+        client: { select: { id: true, companyName: true, urgencyDays: true, isReseller: true, reseller: { select: { resellerFee: true } } } },
         product: { select: { name: true, billingCycle: true, msrp: true } },
         domain: { select: { id: true, name: true, endClientName: true, principal: true } },
       },
@@ -200,6 +201,7 @@ export default async function ServicesPage({
                 client: s.client,
                 domain: s.domain,
                 isReseller: s.client.isReseller,
+                coteLicence: coteParLicence(division, s.client.reseller?.resellerFee),
               }}
             />
             </CarteOrdonnee>

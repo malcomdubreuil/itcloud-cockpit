@@ -15,6 +15,7 @@ import { nommeurDeCompagnie } from "@/infrastructure/quickbooks/store";
 import { resumeCommissions } from "@/app/(dashboard)/commissions/actions";
 import { dureeDepuis } from "@/lib/commissions";
 import { venduALannee } from "@/lib/prix";
+import { coteMensuelle } from "@/lib/cote-revendeur";
 import { Badge } from "@/components/ui/badge";
 import {
   Card,
@@ -71,6 +72,7 @@ export default async function DashboardPage() {
         select: {
           quantity: true, unitPrice: true, unitCost: true,
           product: { select: { billingCycle: true } },
+          client: { select: { reseller: { select: { resellerFee: true } } } },
         },
       }),
       prisma.client.count({
@@ -119,7 +121,8 @@ export default async function DashboardPage() {
   let licenses = 0;
   for (const s of activeServices) {
     const months = CYCLE_MONTHS[s.product.billingCycle] ?? 1;
-    mrr += (Number(s.unitPrice) * s.quantity) / months;
+    // Net de la cote laissée aux revendeurs : c'est ce qui rentre vraiment.
+    mrr += (Number(s.unitPrice) * s.quantity) / months - coteMensuelle(division, s.quantity, s.client.reseller?.resellerFee);
     monthlyCost += (Number(s.unitCost) * s.quantity) / months;
     licenses += s.quantity;
   }

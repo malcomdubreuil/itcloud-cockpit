@@ -132,6 +132,39 @@ export async function updateClientEmail(clientId: string, value: string) {
   return updateClientField(clientId, "email", value);
 }
 
+/** Cote du revendeur : dollars qu'on lui laisse par licence ITCloud, par mois.
+ *  Champ vidé (ou 0) = aucune cote. */
+export async function updateClientResellerFee(clientId: string, value: string): Promise<void> {
+  const session = await auth();
+  if (!session?.user) throw new Error("Non authentifié");
+  assertCan(session.user, "clients:write");
+  const tenantId = session.user.tenantId;
+
+  const brut = value.trim().replace(/\s|\$/g, "").replace(",", ".");
+  const n = brut === "" ? 0 : Number(brut);
+  if (!Number.isFinite(n) || n < 0 || n > 1000) throw new Error("Cote invalide : un montant par licence par mois, ex. 1,00.");
+  const apres = n === 0 ? null : Math.round(n * 100) / 100;
+
+  const client = await prisma.client.findFirst({
+    where: { id: clientId, tenantId, deletedAt: null },
+    select: { id: true, isReseller: true, resellerFee: true },
+  });
+  if (!client) throw new Error("Client introuvable");
+  if (!client.isReseller) throw new Error("La cote se règle sur la fiche d'un revendeur.");
+  const avant = client.resellerFee === null ? null : Number(client.resellerFee);
+  if (avant === apres) return;
+
+  await prisma.client.update({ where: { id: clientId }, data: { resellerFee: apres } });
+  await audit({
+    tenantId, userId: session.user.id,
+    action: "client.update_reseller_fee", entityType: "Client", entityId: clientId,
+    before: { resellerFee: avant },
+    after: { resellerFee: apres },
+  });
+  // La cote change le revenu net de tous ses clients, partout.
+  revalidatePath("/", "layout");
+}
+
 /** « Facturé via » : rattache le client à un revendeur, ou à personne. */
 export async function setClientResellerOf(clientId: string, resellerId: string | null): Promise<void> {
   const session = await auth();

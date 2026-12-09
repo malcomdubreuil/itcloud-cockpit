@@ -117,6 +117,9 @@ export type ServiceCardData = {
   /** Le client de l'ERP est un revendeur : le vrai propriétaire du site est
    *  ailleurs, et c'est la seule information qui permet de s'y retrouver. */
   isReseller?: boolean;
+  /** Cote laissée au revendeur de ce client, en $ par licence par mois (côté
+   *  ITCloud). La marge et le profit affichés en sont nets. */
+  coteLicence?: number;
 };
 
 export function ServiceCard({
@@ -151,8 +154,11 @@ export function ServiceCard({
   // …et pour ces produits-là, AUCUN chiffre au mois nulle part : PDSF, coût,
   // prix, revenu, tout se lit à l'année.
   const annuelSeulement = !itcloud && venduALannee(s.product.name);
-  const margin = s.unitPrice > 0 ? ((s.unitPrice - s.unitCost) / s.unitPrice) * 100 : null;
-  const profitMonthly = ((s.unitPrice - s.unitCost) * s.quantity) / months;
+  // Client d'un revendeur : sa cote sort du prix avant de parler de marge.
+  const cote = itcloud ? (s.coteLicence ?? 0) : 0;
+  const prixNet = s.unitPrice - cote * months;
+  const margin = s.unitPrice > 0 ? ((prixNet - s.unitCost) / s.unitPrice) * 100 : null;
+  const profitMonthly = ((prixNet - s.unitCost) * s.quantity) / months;
   // Facturation directe = ITCloud facture le client : aucune urgence pour nous
   const urgency =
     s.billingMode === "DIRECT"
@@ -362,6 +368,14 @@ export function ServiceCard({
               <p className="text-xs tabular-nums text-muted-foreground">
                 = {cad.format(prixAuMois ? s.unitPrice : s.unitPrice / months)}
                 {prixAuMois ? suffix : "/mois"}
+              </p>
+            )}
+            {cote > 0 && (
+              <p
+                className="text-xs tabular-nums text-muted-foreground"
+                title="Cote laissée au revendeur sur chaque licence, chaque mois"
+              >
+                −{cad.format(cote)} cote · net {cad.format(prixNet / months)}/mois
               </p>
             )}
           </div>

@@ -1,0 +1,1 @@
+ALTER TABLE `Client` ADD COLUMN `resellerFee` DECIMAL(10, 2) NULL;

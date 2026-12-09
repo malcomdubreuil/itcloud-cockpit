@@ -15,6 +15,7 @@ import { InternalToggle } from "@/components/internal-toggle";
 import { FacturerGroupe } from "@/components/facturer-groupe";
 import { AjouterService } from "@/components/ajouter-service";
 import { grouperPourFacturation } from "@/lib/groupe-facturation";
+import { coteMensuelle, coteParLicence } from "@/lib/cote-revendeur";
 import { nommeurDeCompagnie } from "@/infrastructure/quickbooks/store";
 import { InlineTextInput } from "@/components/inline-text-input";
 import {
@@ -23,6 +24,7 @@ import {
   updateClientEmail,
   updateClientMainDomain,
   updateClientPhone,
+  updateClientResellerFee,
 } from "@/app/(dashboard)/clients/actions";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -61,7 +63,8 @@ export default async function ClientPage({ params }: Props) {
       id: true, tenantId: true, companyName: true, contactName: true,
       clientCode: true, email: true, phone: true, status: true,
       urgencyDays: true, isReseller: true, internal: true,
-      resellerId: true, reseller: { select: { id: true, companyName: true } },
+      resellerId: true, resellerFee: true,
+      reseller: { select: { id: true, companyName: true, resellerFee: true } },
       mainDomain: { select: { id: true, name: true } },
       services: {
         // Fiche cloisonnee : cote Hebergement on ne voit que les domaines et
@@ -96,7 +99,13 @@ export default async function ClientPage({ params }: Props) {
           orderBy: { companyName: "asc" },
           select: {
             id: true, companyName: true, status: true,
-            services: { where: { deletedAt: null, status: "ACTIF" }, select: { renewalDate: true, unitPrice: true, quantity: true, product: { select: { billingCycle: true } } } },
+            // Les services de la division affichée : la fiche d'un revendeur
+            // se lit d'un côté à la fois, comme toutes les autres.
+            services: {
+              where: { deletedAt: null, status: "ACTIF", ...serviceDivisionFilter(division) },
+              select: { renewalDate: true, unitPrice: true, unitCost: true, quantity: true, billingMode: true, product: { select: { billingCycle: true } } },
+            },
+            _count: { select: { services: { where: { deletedAt: null } } } },
           },
         })
       : Promise.resolve([]),
@@ -121,16 +130,49 @@ export default async function ClientPage({ params }: Props) {
   // Ce que « Facturer tous les services » couvrira : les DIRECT sont facturés
   // par ITCloud, ils ne passent jamais par une facture de Keven.
   const nbFacturables = active.filter((s) => s.billingMode === "INDIRECT").length;
+  // Client d'un revendeur : la cote qu'on lui laisse par licence sort du
+  // revenu. Une licence vendue 21 $ avec 1 $ de cote rapporte 20 $.
+  const coteLicence = coteParLicence(division, client.reseller?.resellerFee);
   let monthly = 0;
   let profit = 0;
   let licenses = 0;
+  let coteTotale = 0;
   for (const s of active) {
     if (s.billingMode !== "INDIRECT") continue; // Direct = facturé par ITCloud
     const months = CYCLE_MONTHS[s.product.billingCycle] ?? 1;
-    monthly += (Number(s.unitPrice) * s.quantity) / months;
-    profit += ((Number(s.unitPrice) - Number(s.unitCost)) * s.quantity) / months;
+    const cote = coteMensuelle(division, s.quantity, client.reseller?.resellerFee);
+    monthly += (Number(s.unitPrice) * s.quantity) / months - cote;
+    profit += ((Number(s.unitPrice) - Number(s.unitCost)) * s.quantity) / months - cote;
+    coteTotale += cote;
     licenses += s.quantity;
   }
+
+  // Tableau de bord du revendeur : ce que ses clients rapportent, de ce côté
+  // (ITCloud ou Hébergement). Vendu = ce qu'on lui facture avant sa cote.
+  const lignesRevendeur = clientsRevendus
+    // Un client rattaché mais sans service de ce côté n'a rien à montrer ici ;
+    // celui qui n'a encore AUCUN service reste visible, il vient d'être créé.
+    .filter((c) => c.services.length > 0 || c._count.services === 0)
+    .map((c) => {
+      let vendu = 0;
+      let cout = 0;
+      let cote = 0;
+      let licences = 0;
+      for (const s of c.services) {
+        if (s.billingMode !== "INDIRECT") continue;
+        const months = CYCLE_MONTHS[s.product.billingCycle] ?? 1;
+        vendu += (Number(s.unitPrice) * s.quantity) / months;
+        cout += (Number(s.unitCost) * s.quantity) / months;
+        cote += coteMensuelle(division, s.quantity, client.resellerFee);
+        licences += s.quantity;
+      }
+      const proche = c.services.map((s) => s.renewalDate).filter((d): d is Date => !!d).sort((a, b) => a.getTime() - b.getTime())[0];
+      return { id: c.id, nom: c.companyName, services: c.services.length, licences, vendu, cote, net: vendu - cote, profit: vendu - cote - cout, proche };
+    });
+  const totalRevendeur = lignesRevendeur.reduce(
+    (t, l) => ({ licences: t.licences + l.licences, vendu: t.vendu + l.vendu, cote: t.cote + l.cote, net: t.net + l.net, profit: t.profit + l.profit }),
+    { licences: 0, vendu: 0, cote: 0, net: 0, profit: 0 },
+  );
 
   const others = client.services.filter((s) => s.status !== "ACTIF");
 
@@ -156,6 +198,7 @@ export default async function ClientPage({ params }: Props) {
     monthlyBilling: s.monthlyBilling,
     urgencyDays: client.urgencyDays,
     internal: client.internal,
+    coteLicence,
     product: {
       name: s.product.name,
       billingCycle: s.product.billingCycle,
@@ -200,17 +243,15 @@ export default async function ClientPage({ params }: Props) {
           {/* Chez un revendeur, « facturer tout » toucherait la centaine de
               sites de ses propres clients : la facturation s'y fait site par
               site, avec le bouton de chaque domaine. */}
-          {!client.isReseller && !client.internal && nbFacturables > 0 && (
+          {!(client.isReseller && division !== "ITCLOUD") && !client.internal && nbFacturables > 0 && (
             <FacturerGroupe
               clientId={client.id}
               label={`Facturer tous les services (${nbFacturables})`}
             />
           )}
-          {division !== "ITCLOUD" && (
-            <ResellerToggle clientId={client.id} isReseller={client.isReseller} />
-          )}
+          <ResellerToggle clientId={client.id} isReseller={client.isReseller} />
           <InternalToggle clientId={client.id} internal={client.internal} />
-          {division !== "ITCLOUD" && !client.isReseller && (
+          {!client.isReseller && (
             <ResellerSelect
               clientId={client.id}
               valeur={client.resellerId}
@@ -309,9 +350,11 @@ export default async function ClientPage({ params }: Props) {
             ? []
             : [
                 {
-                  label: "Revenu",
+                  label: coteTotale > 0 ? "Revenu net" : "Revenu",
                   value: `${cad.format(monthly * 12)}/an`,
-                  sub: `${cad.format(monthly)}/mois`,
+                  sub: coteTotale > 0
+                    ? `${cad.format(monthly)}/mois · après ${cad.format(coteTotale)}/mois de cote à ${client.reseller?.companyName}`
+                    : `${cad.format(monthly)}/mois`,
                 },
                 {
                   label: "Profit",
@@ -333,30 +376,113 @@ export default async function ClientPage({ params }: Props) {
       </div>
 
       {client.isReseller && (
-        <section className="space-y-2">
-          <h2 className="text-lg font-semibold">
-            Clients facturés via {client.companyName}
-            <span className="ml-2 text-sm font-normal text-muted-foreground">{clientsRevendus.length}</span>
-          </h2>
-          {clientsRevendus.length === 0 ? (
+        <section className="space-y-3">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <h2 className="text-lg font-semibold">
+              Clients facturés via {client.companyName}
+              <span className="ml-2 text-sm font-normal text-muted-foreground">{lignesRevendeur.length}</span>
+            </h2>
+            {division === "ITCLOUD" && (
+              <label className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">
+                <span className="text-xs font-medium">Cote par licence</span>
+                <InlineTextInput
+                  id={client.id}
+                  value={client.resellerFee === null ? "" : Number(client.resellerFee).toFixed(2).replace(".", ",")}
+                  action={updateClientResellerFee}
+                  label="Cote du revendeur, en dollars par licence par mois"
+                  placeholder="0,00"
+                  inputClassName="w-20 text-right"
+                  copyButton={false}
+                />
+                <span className="text-xs">$ / mois</span>
+              </label>
+            )}
+          </div>
+          {lignesRevendeur.length === 0 ? (
             <p className="text-sm text-muted-foreground">Aucun client rattaché. Sur la fiche d&apos;un client, choisis « Facturé via ».</p>
           ) : (
-            <Card className="py-0">
-              <CardContent className="divide-y px-0">
-                {clientsRevendus.map((c) => {
-                  const proche = c.services.map((s) => s.renewalDate).filter((d): d is Date => !!d).sort((a, b) => a.getTime() - b.getTime())[0];
-                  const annuel = c.services.reduce((t, s) => t + (Number(s.unitPrice) * s.quantity) * (12 / (CYCLE_MONTHS[s.product.billingCycle] ?? 1)), 0);
-                  return (
-                    <Link key={c.id} href={`/clients/${c.id}`} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2.5 hover:bg-muted/50">
-                      <span className="min-w-0 flex-1 basis-56 truncate font-medium">{c.companyName}</span>
-                      <span className="text-xs text-muted-foreground">{c.services.length} service{c.services.length > 1 ? "s" : ""}</span>
-                      <span className="text-xs tabular-nums text-muted-foreground">{cad.format(annuel)}/an</span>
-                      {proche && <span className="text-xs tabular-nums text-muted-foreground">{proche.toLocaleDateString("fr-CA")}</span>}
-                    </Link>
-                  );
-                })}
-              </CardContent>
-            </Card>
+            <>
+              <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
+                {[
+                  { label: "Clients", value: String(lignesRevendeur.length) },
+                  { label: division === "ITCLOUD" ? "Licences" : "Services", value: String(division === "ITCLOUD" ? totalRevendeur.licences : lignesRevendeur.reduce((t, l) => t + l.services, 0)) },
+                  { label: "Vendu", value: `${cad.format(totalRevendeur.vendu * 12)}/an`, sub: `${cad.format(totalRevendeur.vendu)}/mois` },
+                  ...(division === "ITCLOUD"
+                    ? [
+                        { label: "Sa cote", value: `${cad.format(totalRevendeur.cote * 12)}/an`, sub: `${cad.format(totalRevendeur.cote)}/mois` },
+                        {
+                          label: "Mon profit",
+                          value: `${totalRevendeur.profit >= 0 ? "+" : ""}${cad.format(totalRevendeur.profit * 12)}/an`,
+                          sub: `${cad.format(totalRevendeur.net)}/mois de revenu net`,
+                        },
+                      ]
+                    : []),
+                ].map(({ label, value, sub }) => (
+                  <Card key={label}>
+                    <CardHeader className="pb-2">
+                      <CardDescription>{label}</CardDescription>
+                      <CardTitle className="text-xl tabular-nums">{value}</CardTitle>
+                      {sub && <p className="text-xs tabular-nums text-muted-foreground">{sub}</p>}
+                    </CardHeader>
+                  </Card>
+                ))}
+              </div>
+              <Card className="py-0">
+                <CardContent className="overflow-x-auto px-0">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="border-b text-left text-xs text-muted-foreground">
+                        <th className="px-4 py-2 font-medium">Client</th>
+                        <th className="px-3 py-2 text-right font-medium">{division === "ITCLOUD" ? "Licences" : "Services"}</th>
+                        <th className="px-3 py-2 text-right font-medium">Vendu / mois</th>
+                        {division === "ITCLOUD" && (
+                          <>
+                            <th className="px-3 py-2 text-right font-medium">Sa cote</th>
+                            <th className="px-3 py-2 text-right font-medium">Revenu net</th>
+                            <th className="px-3 py-2 text-right font-medium">Mon profit</th>
+                          </>
+                        )}
+                        <th className="px-4 py-2 text-right font-medium">Échéance</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y">
+                      {lignesRevendeur.map((l) => (
+                        <tr key={l.id} className="hover:bg-muted/50">
+                          <td className="px-4 py-2">
+                            <Link href={`/clients/${l.id}`} className="font-medium hover:underline">{l.nom}</Link>
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums">{division === "ITCLOUD" ? l.licences : l.services}</td>
+                          <td className="px-3 py-2 text-right tabular-nums">{cad.format(l.vendu)}</td>
+                          {division === "ITCLOUD" && (
+                            <>
+                              <td className="px-3 py-2 text-right tabular-nums text-muted-foreground">{l.cote > 0 ? `−${cad.format(l.cote)}` : "—"}</td>
+                              <td className="px-3 py-2 text-right tabular-nums">{cad.format(l.net)}</td>
+                              <td className={`px-3 py-2 text-right tabular-nums ${l.profit < 0 ? "text-destructive" : ""}`}>{cad.format(l.profit)}</td>
+                            </>
+                          )}
+                          <td className="px-4 py-2 text-right tabular-nums text-muted-foreground">{l.proche ? l.proche.toLocaleDateString("fr-CA") : "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot>
+                      <tr className="border-t font-medium">
+                        <td className="px-4 py-2">Total</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{division === "ITCLOUD" ? totalRevendeur.licences : lignesRevendeur.reduce((t, l) => t + l.services, 0)}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{cad.format(totalRevendeur.vendu)}</td>
+                        {division === "ITCLOUD" && (
+                          <>
+                            <td className="px-3 py-2 text-right tabular-nums">{totalRevendeur.cote > 0 ? `−${cad.format(totalRevendeur.cote)}` : "—"}</td>
+                            <td className="px-3 py-2 text-right tabular-nums">{cad.format(totalRevendeur.net)}</td>
+                            <td className="px-3 py-2 text-right tabular-nums">{cad.format(totalRevendeur.profit)}</td>
+                          </>
+                        )}
+                        <td />
+                      </tr>
+                    </tfoot>
+                  </table>
+                </CardContent>
+              </Card>
+            </>
           )}
         </section>
       )}

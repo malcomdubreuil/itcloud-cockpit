@@ -175,6 +175,12 @@ model Client {
   // le revendeur n'est plus qu'un menu en haut de la fiche. NULL = facturé
   // directement.
   resellerId    String?
+  // Cote du revendeur, côté ITCloud : ce que Keven lui laisse sur CHAQUE
+  // licence de ses clients, par mois (Forte Développement : 1 $). Sur la
+  // facture, c'est la ligne « Rabais revendeur cloud » sous chaque licence.
+  // Réglée sur la fiche du revendeur ; NULL = aucune cote. Le revenu et le
+  // profit affichés dans l'ERP sont nets de cette cote (2026-12-08).
+  resellerFee   Decimal?       @db.Decimal(10, 2)
   anniversary   DateTime?
   deletedAt     DateTime?
 

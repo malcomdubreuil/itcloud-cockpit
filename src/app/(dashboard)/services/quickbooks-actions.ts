@@ -408,6 +408,19 @@ async function chargerGroupe(
     const catalogue = items.map((i) => ({ id: i.Id, nom: feuille(i.FullyQualifiedName ?? i.Name) }));
     const chercher = (nom: string) =>
       nom ? candidatsAvecAlias(nom, catalogue).map((c) => items.find((i) => i.Id === c.id)!)[0] : undefined;
+    // Côté ITCloud, la cote du revendeur est l'article « Rabais revendeur
+    // cloud » — pas « … web », qui est celui de l'hébergement. L'ancienne
+    // compagnie n'avait qu'un code pour tout (« RR », ou « Ventes » avec
+    // « Rabais pour les revendeur »), et les premières factures de l'ERP
+    // l'ont reconduit en « web » ou en « Service Programmation ».
+    const cloud = division === "ITCLOUD"
+      ? items.find((i) => normaliser(feuille(i.FullyQualifiedName ?? i.Name)) === "rabais revendeur cloud")
+      : undefined;
+    const estCoteRevendeur = (e: { nom: string; description: string }) => {
+      const n = normaliser(e.nom);
+      if (n === "rr" || n === "rabais revendeur web" || n === "rabais revendeur cloud") return true;
+      return /rabais\s+(pour\s+les?\s+)?revendeur/i.test(e.description) && !/temps|mat[ée]riel/i.test(`${e.nom} ${e.description}`);
+    };
     for (const e of entrees) {
       // L'ancienne compagnie facturait tout par l'article générique « Ventes »
       // avec une description tapée à la main (« Rabais fidélité… ») : ce n'est
@@ -415,7 +428,8 @@ async function chargerGroupe(
       // Par le nom, sinon par alias (« RR » = « Rabais revendeur web »),
       // sinon par la description.
       const generique = !e.nom || normaliser(e.nom) === "ventes";
-      const cible = (generique ? undefined : chercher(e.nom)) ?? chercher(e.description);
+      const cible = (cloud && estCoteRevendeur(e) ? cloud : undefined)
+        ?? (generique ? undefined : chercher(e.nom)) ?? chercher(e.description);
       if (!cible) {
         if (generique) {
           // Lefameuxshow.com, 2025-1286 : une ligne « Ventes » négative sans

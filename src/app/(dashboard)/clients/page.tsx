@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
+import { coteMensuelle } from "@/lib/cote-revendeur";
 
 export const metadata: Metadata = { title: "Clients" };
 
@@ -134,7 +135,7 @@ export default async function ClientsPage({
       select: {
         id: true, companyName: true, contactName: true, clientCode: true,
         email: true, phone: true, status: true, urgencyDays: true, isReseller: true,
-        reseller: { select: { companyName: true } },
+        reseller: { select: { companyName: true, resellerFee: true } },
         // Agrégats de facturation : indirect seulement (Direct = ITCloud facture)
         services: {
           where: { deletedAt: null, status: "ACTIF", billingMode: "INDIRECT", ...inDivision },
@@ -156,8 +157,10 @@ export default async function ClientsPage({
     let nextRenewal: Date | null = null;
     for (const s of c.services) {
       const months = CYCLE_MONTHS[s.product.billingCycle] ?? 1;
-      monthly += (Number(s.unitPrice) * s.quantity) / months;
-      profit += ((Number(s.unitPrice) - Number(s.unitCost)) * s.quantity) / months;
+      // Net de la cote du revendeur, s'il y en a un (voir lib/cote-revendeur).
+      const cote = coteMensuelle(division, s.quantity, c.reseller?.resellerFee);
+      monthly += (Number(s.unitPrice) * s.quantity) / months - cote;
+      profit += ((Number(s.unitPrice) - Number(s.unitCost)) * s.quantity) / months - cote;
       if (s.renewalDate && (!nextRenewal || s.renewalDate < nextRenewal)) {
         nextRenewal = s.renewalDate;
       }
@@ -309,7 +312,7 @@ export default async function ClientsPage({
                     {c.status !== "ACTIF" && (
                       <Badge variant="secondary">{c.status === "INACTIF" ? "Inactif" : "Suspendu"}</Badge>
                     )}
-                    {division !== "ITCLOUD" && c.isReseller && (
+                    {c.isReseller && (
                       <Badge variant="outline">Revendeur</Badge>
                     )}
                     {c.reseller && (
