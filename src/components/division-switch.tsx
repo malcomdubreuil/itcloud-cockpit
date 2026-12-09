@@ -39,8 +39,9 @@ export function DivisionSwitch({
 
   return (
     <div className="p-2">
-      {/* Deux boutons côte à côte : à deux, ils tiennent dans la barre. */}
-      <div className="grid grid-cols-2 gap-1 rounded-lg border bg-muted/40 p-1">
+      {/* L'un sous l'autre : côte à côte, « Hébergement » est coupé — la
+          barre latérale est trop étroite, même à deux (essayé le 2026-12-08). */}
+      <div className="flex flex-col gap-1 rounded-lg border bg-muted/40 p-1">
         {divisions.map(({ code, label }) => {
           const Icon = ICONS[code] ?? Cloud;
           const active = code === current;
@@ -53,7 +54,7 @@ export function DivisionSwitch({
               aria-pressed={active}
               title={`Basculer vers ${label}`}
               className={cn(
-                "flex min-w-0 items-center justify-center gap-1.5 rounded-md px-1.5 py-1.5 text-xs font-medium transition-colors",
+                "flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-xs font-medium transition-colors",
                 active
                   ? "bg-background text-foreground shadow-sm"
                   : "text-muted-foreground hover:text-foreground",
