@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -18,7 +19,6 @@ import {
   updateProductCost,
 } from "./actions";
 import { venduALannee } from "@/lib/prix";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -130,8 +130,8 @@ export default async function ProduitsPage({
           <h1 className="text-2xl font-semibold">Produits</h1>
           <p className="text-sm text-muted-foreground">
             {activeCount} produits actifs sur {catalogCount} au catalogue.
-            Active seulement ceux que tu utilises — les vues de travail
-            n&apos;affichent que les produits actifs.
+            Montants par mois (à l&apos;année pour les noms de domaine, SSL,
+            DDNS et Elementor Pro). Profit = Prix − Coûtant.
           </p>
         </div>
         {/* Pas de creation a la main cote ITCloud : le catalogue y vient de la
@@ -194,90 +194,111 @@ export default async function ProduitsPage({
           </CardContent>
         </Card>
       ) : (
-        <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-          {products.map((p) => {
-            const months = CYCLE_MONTHS[p.billingCycle] ?? 1;
-            const suffix = CYCLE_SUFFIX[p.billingCycle] ?? "";
-            const msrp = Number(p.msrp);
-            const costMonthly = Number(p.partnerCost) / months;
-            // Nom de domaine, SSL, DDNS, Elementor Pro : des chiffres à
-            // l'année seulement, saisis à l'année (Keven, 2026-10-18).
-            const annuelSeulement = division !== "ITCLOUD" && venduALannee(p.name);
-            const unite = annuelSeulement ? suffix : "/mois";
-            const suggestedMonthly =
-              p.suggestedPrice !== null
-                ? Number(p.suggestedPrice) / months
-                : msrp / months + SUGGESTED_MARKUP_MONTHLY;
-            return (
-              <Card key={p.id} className={cn("py-3", !p.active && "opacity-70")}>
-                <CardContent className="flex items-center gap-3 px-4">
-                  <div className="min-w-0 flex-1">
-                    <Link
-                      href={`/produits/${p.id}`}
-                      className="block truncate font-medium hover:underline"
-                      title="Voir les clients qui utilisent ce produit"
-                    >
-                      {p.name}
-                    </Link>
-                    <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                      {p.group && <Badge variant="secondary">{p.group}</Badge>}
-                      <Badge variant="outline">{CYCLE_LABEL[p.billingCycle]}</Badge>
-                      {p._count.services > 0 && (
-                        <Badge>{p._count.services} service{p._count.services > 1 ? "s" : ""} actif{p._count.services > 1 ? "s" : ""}</Badge>
+        // Un tableau, comme l'onglet « Produits » du fichier Excel de Keven :
+        // Description, Cycle, Prix, PDSF, Coûtant, Profit. Une ligne par
+        // produit, tout se corrige sur place (2026-12-08).
+        <Card className="py-0">
+          <CardContent className="overflow-x-auto px-0">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
+                  <th className="px-3 py-2 font-medium">Description</th>
+                  <th className="px-2 py-2 font-medium">Cycle</th>
+                  <th className="px-2 py-2 text-right font-medium">Prix</th>
+                  <th className="px-2 py-2 text-right font-medium">PDSF</th>
+                  <th className="px-2 py-2 text-right font-medium">Coûtant</th>
+                  <th className="px-2 py-2 text-right font-medium">Profit</th>
+                  <th className="px-2 py-2 text-right font-medium">Services</th>
+                  <th className="px-3 py-2 text-right font-medium">Actif</th>
+                </tr>
+              </thead>
+              <tbody>
+                {products.map((p, i) => {
+                  const months = CYCLE_MONTHS[p.billingCycle] ?? 1;
+                  const suffix = CYCLE_SUFFIX[p.billingCycle] ?? "";
+                  const msrp = Number(p.msrp);
+                  const costMonthly = Number(p.partnerCost) / months;
+                  // Nom de domaine, SSL, DDNS, Elementor Pro : des chiffres à
+                  // l'année seulement, saisis à l'année (Keven, 2026-10-18).
+                  // Tout le reste se lit et se saisit au mois.
+                  const annuelSeulement = division !== "ITCLOUD" && venduALannee(p.name);
+                  const suggestedMonthly =
+                    p.suggestedPrice !== null
+                      ? Number(p.suggestedPrice) / months
+                      : msrp / months + SUGGESTED_MARKUP_MONTHLY;
+                  const prix = annuelSeulement ? suggestedMonthly * months : suggestedMonthly;
+                  const cout = annuelSeulement ? Number(p.partnerCost) : costMonthly;
+                  const profit = prix - cout;
+                  const nouveauGroupe = !!p.group && p.group !== products[i - 1]?.group;
+                  return (
+                    <Fragment key={p.id}>
+                      {nouveauGroupe && (
+                        <tr className="border-b bg-muted/20">
+                          <td colSpan={8} className="px-3 py-1 text-xs font-medium text-muted-foreground">
+                            {p.group}
+                          </td>
+                        </tr>
                       )}
-                    </div>
-                    <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                      <span className="inline-flex items-center gap-1">
-                        PDSF
-                        <MoneyInput
-                          id={p.id}
-                          value={annuelSeulement ? msrp : msrp / months}
-                          action={annuelSeulement ? updateProductMsrp : updateProductMsrpMonthly}
-                          label={annuelSeulement ? "PDSF annuel" : "PDSF mensuel"}
-                        />
-                        {unite}
-                        {months > 1 && !annuelSeulement && (
-                          <span className="ml-1">({cad.format(msrp)}{suffix})</span>
-                        )}
-                      </span>
-                      <span>·</span>
-                      <span className="inline-flex items-center gap-1">
-                        Coût
-                        <MoneyInput
-                          id={p.id}
-                          value={annuelSeulement ? Number(p.partnerCost) : costMonthly}
-                          action={annuelSeulement ? updateProductCost : updateProductCostMonthly}
-                          label={annuelSeulement ? "Coût annuel" : "Coût mensuel"}
-                        />
-                        {unite}
-                        {months > 1 && !annuelSeulement && (
-                          <span className="ml-1">({cad.format(Number(p.partnerCost))}{suffix})</span>
-                        )}
-                      </span>
-                      <span>·</span>
-                      <span className="inline-flex items-center gap-1 font-medium text-foreground">
-                        Prix suggéré
-                        <MoneyInput
-                          id={p.id}
-                          value={annuelSeulement ? suggestedMonthly * months : suggestedMonthly}
-                          action={annuelSeulement ? updateProductSuggested : updateProductSuggestedMonthly}
-                          label={annuelSeulement ? "Prix suggéré annuel" : "Prix suggéré mensuel"}
-                        />
-                        {unite}
-                        {months > 1 && !annuelSeulement && (
-                          <span className="ml-1 font-normal text-muted-foreground">
-                            ({cad.format(suggestedMonthly * months)}{suffix})
-                          </span>
-                        )}
-                      </span>
-                    </div>
-                  </div>
-                  <ProductActiveToggle productId={p.id} active={p.active} />
-                </CardContent>
-              </Card>
-            );
-          })}
-        </div>
+                      <tr className={cn("border-b last:border-b-0 hover:bg-muted/40", !p.active && "opacity-60")}>
+                        <td className="max-w-[26rem] px-3 py-1">
+                          <Link
+                            href={`/produits/${p.id}`}
+                            className="block truncate font-medium hover:underline"
+                            title={`${p.name} — voir les clients qui utilisent ce produit`}
+                          >
+                            {p.name}
+                          </Link>
+                        </td>
+                        <td className="whitespace-nowrap px-2 py-1 text-xs text-muted-foreground">
+                          {CYCLE_LABEL[p.billingCycle]}
+                          {annuelSeulement && <span title="Montants à l'année pour ce produit"> · {suffix}</span>}
+                        </td>
+                        <td className="px-2 py-1 text-right">
+                          <MoneyInput
+                            id={p.id}
+                            value={prix}
+                            action={annuelSeulement ? updateProductSuggested : updateProductSuggestedMonthly}
+                            label={annuelSeulement ? "Prix annuel" : "Prix mensuel"}
+                          />
+                        </td>
+                        <td className="px-2 py-1 text-right">
+                          <MoneyInput
+                            id={p.id}
+                            value={annuelSeulement ? msrp : msrp / months}
+                            action={annuelSeulement ? updateProductMsrp : updateProductMsrpMonthly}
+                            label={annuelSeulement ? "PDSF annuel" : "PDSF mensuel"}
+                          />
+                        </td>
+                        <td className="px-2 py-1 text-right">
+                          <MoneyInput
+                            id={p.id}
+                            value={cout}
+                            action={annuelSeulement ? updateProductCost : updateProductCostMonthly}
+                            label={annuelSeulement ? "Coûtant annuel" : "Coûtant mensuel"}
+                          />
+                        </td>
+                        <td
+                          className={cn(
+                            "whitespace-nowrap px-2 py-1 text-right font-medium tabular-nums",
+                            profit < 0 && "text-destructive",
+                          )}
+                        >
+                          {cad.format(profit)}
+                        </td>
+                        <td className="px-2 py-1 text-right tabular-nums text-muted-foreground">
+                          {p._count.services > 0 ? p._count.services : "—"}
+                        </td>
+                        <td className="px-3 py-1 text-right">
+                          <ProductActiveToggle productId={p.id} active={p.active} />
+                        </td>
+                      </tr>
+                    </Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+          </CardContent>
+        </Card>
       )}
 
       {pageCount > 1 && (
