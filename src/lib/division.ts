@@ -9,18 +9,9 @@ import { cookies } from "next/headers";
 export const DIVISIONS = [
   { code: "ITCLOUD", label: "ITCloud", short: "Licences & services infonuagiques" },
   { code: "HEBERGEMENT", label: "Hébergement", short: "Sites web, domaines et SSL" },
-  // 3e division : revenus récurrents facturés à la main (mise à jour de site,
-  // entretien sécurité…). Elle a SES PROPRES TABLES (RecurringTask) — rien de
-  // commun avec les produits/services des deux autres.
-  { code: "TACHES", label: "Tâches", short: "Tâches récurrentes et entretien" },
-  // 4e division : liste de diffusion. Tables dédiées (MailingContact...),
-  // aucun lien avec la facturation — le désabonnement ne coupe QUE le marketing.
-  { code: "DIFFUSION", label: "Diffusion", short: "Liste de diffusion et infolettres" },
-  // 5e onglet : tableau de post-it. Ce n'est pas une division commerciale —
-  // c'est un espace de travail. Il vit ici parce que le basculeur d'onglets
-  // est le seul endroit qui donne une vue entiere, et qu'un tableau de notes
-  // a besoin de toute la largeur.
-  { code: "NOTES", label: "Notes", short: "Tableau de post-it et pense-betes" },
+  // Tâches, Diffusion et Notes ont déjà été des « divisions » ici : y basculer
+  // vidait le menu. Ce sont des pages du menu depuis le 2026-12-08 ; un vieux
+  // cookie « TACHES » retombe simplement sur la division par défaut.
 ] as const;
 
 export type DivisionCode = (typeof DIVISIONS)[number]["code"];
