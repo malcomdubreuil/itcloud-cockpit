@@ -165,6 +165,70 @@ export async function updateClientResellerFee(clientId: string, value: string): 
   revalidatePath("/", "layout");
 }
 
+/** « Ajouter un revendeur » (onglet Revendeurs). Un revendeur est une fiche
+ *  client marquée revendeur : si le nom est déjà celui d'un client, sa fiche le
+ *  devient ; sinon elle est créée. Les refus reviennent en valeur, pas en
+ *  exception : en production Next masque le message d'une erreur lancée. */
+export async function ajouterRevendeur(input: {
+  nom: string; cote: string; contact: string; telephone: string; courriel: string;
+}): Promise<{ ok: true; id: string; nom: string; existant: boolean } | { ok: false; erreur: string }> {
+  const session = await auth();
+  if (!session?.user) throw new Error("Non authentifié");
+  assertCan(session.user, "clients:write");
+  const tenantId = session.user.tenantId;
+
+  const nom = clean(input.nom, 255);
+  if (!nom) return { ok: false, erreur: "Le nom du revendeur est requis." };
+  const brut = input.cote.trim().replace(/[^0-9.,]/g, "").replace(",", ".");
+  const n = brut === "" ? 0 : Number(brut);
+  if (!Number.isFinite(n) || n < 0 || n > 1000) return { ok: false, erreur: "Cote invalide : un montant par licence par mois, ex. 1,00." };
+  const cote = n === 0 ? null : Math.round(n * 100) / 100;
+
+  const existants = await prisma.client.findMany({
+    where: { tenantId, deletedAt: null, companyName: nom },
+    select: { id: true, companyName: true, isReseller: true, resellerId: true },
+  });
+  if (existants.length > 1) {
+    return { ok: false, erreur: `${existants.length} clients s'appellent « ${nom} » : ouvre la bonne fiche et clique « Marquer revendeur ».` };
+  }
+
+  let id: string;
+  let nomFinal = nom;
+  const existant = existants.length === 1;
+  if (existant) {
+    const c = existants[0];
+    if (c.isReseller) return { ok: false, erreur: `« ${c.companyName} » est déjà un revendeur.` };
+    if (c.resellerId) return { ok: false, erreur: `« ${c.companyName} » est lui-même facturé via un revendeur : retire d'abord son « Facturé via ».` };
+    await prisma.client.update({ where: { id: c.id }, data: { isReseller: true, ...(cote === null ? {} : { resellerFee: cote }) } });
+    id = c.id;
+    nomFinal = c.companyName;
+    await audit({
+      tenantId, userId: session.user.id,
+      action: "client.mark_reseller", entityType: "Client", entityId: id,
+      before: { isReseller: false }, after: { isReseller: true, resellerFee: cote },
+    });
+  } else {
+    const cree = await prisma.client.create({
+      data: {
+        tenantId, companyName: nom,
+        contactName: clean(input.contact), phone: clean(input.telephone, 50), email: clean(input.courriel),
+        division: await currentDivision(),
+        clientCode: null, status: "ACTIF",
+        isReseller: true, resellerFee: cote,
+      },
+      select: { id: true },
+    });
+    id = cree.id;
+    await audit({
+      tenantId, userId: session.user.id,
+      action: "client.create_manual", entityType: "Client", entityId: id,
+      after: { companyName: nom, source: "ERP", clientCode: null, isReseller: true, resellerFee: cote },
+    });
+  }
+  revalidatePath("/", "layout");
+  return { ok: true, id, nom: nomFinal, existant };
+}
+
 /** « Facturé via » : rattache le client à un revendeur, ou à personne. */
 export async function setClientResellerOf(clientId: string, resellerId: string | null): Promise<void> {
   const session = await auth();

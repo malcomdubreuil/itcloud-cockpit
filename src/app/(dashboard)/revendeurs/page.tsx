@@ -7,6 +7,7 @@ import { prisma } from "@/infrastructure/db/prisma";
 import { currentDivision, divisionLabel, serviceDivisionFilter } from "@/lib/division";
 import { coteMensuelle } from "@/lib/cote-revendeur";
 import { InlineTextInput } from "@/components/inline-text-input";
+import { AjouterRevendeur } from "@/components/ajouter-revendeur";
 import { updateClientResellerFee } from "../clients/actions";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
@@ -31,6 +32,12 @@ export default async function RevendeursPage() {
   const division = await currentDivision();
   const itcloud = division === "ITCLOUD";
 
+  // Pour « Ajouter un revendeur » : les clients qui peuvent le devenir.
+  const candidats = await prisma.client.findMany({
+    where: { tenantId, deletedAt: null, isReseller: false, resellerId: null },
+    orderBy: { companyName: "asc" },
+    select: { companyName: true },
+  });
   const revendeurs = await prisma.client.findMany({
     where: { tenantId, isReseller: true, deletedAt: null },
     orderBy: { companyName: "asc" },
@@ -74,8 +81,10 @@ export default async function RevendeursPage() {
     };
   });
   // Les plus gros d'abord : c'est eux qu'on vient regarder.
+  // Ceux qui n'ont encore aucun client de ce côté suivent, par nom : un
+  // revendeur qu'on vient d'ajouter doit se voir, et sa cote se régler.
   const actifs = lignes.filter((l) => l.clients > 0).sort((a, b) => b.vendu - a.vendu);
-  const sansClient = lignes.filter((l) => l.clients === 0);
+  const tous = [...actifs, ...lignes.filter((l) => l.clients === 0)];
   const total = actifs.reduce(
     (t, l) => ({
       clients: t.clients + l.clients, services: t.services + l.services, licences: t.licences + l.licences,
@@ -87,7 +96,7 @@ export default async function RevendeursPage() {
   const nombre = (l: { licences: number; services: number }) => (itcloud ? l.licences : l.services);
 
   const cartes = [
-    { label: "Revendeurs", value: String(actifs.length) },
+    { label: "Revendeurs", value: String(tous.length) },
     { label: "Leurs clients", value: String(total.clients) },
     { label: unite, value: String(nombre(total)) },
     { label: "Vendu", value: `${cad.format(total.vendu * 12)}/an`, sub: `${cad.format(total.vendu)}/mois` },
@@ -103,22 +112,25 @@ export default async function RevendeursPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold">Revendeurs</h1>
-        <p className="text-sm text-muted-foreground">
-          Côté {divisionLabel(division)} : ce que chaque revendeur vend par mois, ce qu&apos;il garde
-          {itcloud ? " (sa cote par licence, modifiable ici)" : ""} et ce qu&apos;il me rapporte.
-          Clique sur un revendeur pour voir ses clients un par un.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold">Revendeurs</h1>
+          <p className="text-sm text-muted-foreground">
+            Côté {divisionLabel(division)} : ce que chaque revendeur vend par mois, ce qu&apos;il garde
+            {itcloud ? " (sa cote par licence, modifiable ici)" : ""} et ce qu&apos;il me rapporte.
+            Clique sur un revendeur pour voir ses clients un par un.
+          </p>
+        </div>
+        <AjouterRevendeur clients={[...new Set(candidats.map((c) => c.companyName))]} avecCote={itcloud} />
       </div>
 
-      {actifs.length === 0 ? (
+      {tous.length === 0 ? (
         <Card>
           <CardContent className="flex flex-col items-center gap-2 py-16 text-center">
             <Store className="h-8 w-8 text-muted-foreground" />
             <p className="text-sm text-muted-foreground">
-              Aucun revendeur n&apos;a de client de ce côté. Sur la fiche d&apos;un client, « Marquer revendeur »
-              en fait un revendeur ; « Facturé via » lui rattache un client.
+              Aucun revendeur pour l&apos;instant. « Ajouter un revendeur » en crée un ; sur la fiche
+              d&apos;un client, « Facturé via » le lui rattache.
             </p>
           </CardContent>
         </Card>
@@ -157,8 +169,8 @@ export default async function RevendeursPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y">
-                  {actifs.map((l) => (
-                    <tr key={l.id} className="hover:bg-muted/40">
+                  {tous.map((l) => (
+                    <tr key={l.id} className={`hover:bg-muted/40 ${l.clients === 0 ? "text-muted-foreground" : ""}`}>
                       <td className="px-4 py-1.5">
                         <Link href={`/clients/${l.id}`} className="font-medium hover:underline">{l.nom}</Link>
                       </td>
@@ -178,22 +190,22 @@ export default async function RevendeursPage() {
                           </span>
                         </td>
                       )}
-                      <td className="px-3 py-1.5 text-right tabular-nums">{l.clients}</td>
-                      <td className="px-3 py-1.5 text-right tabular-nums">{nombre(l)}</td>
-                      <td className="px-3 py-1.5 text-right tabular-nums">{cad.format(l.vendu)}</td>
+                      <td className="px-3 py-1.5 text-right tabular-nums">{l.clients || "—"}</td>
+                      <td className="px-3 py-1.5 text-right tabular-nums">{nombre(l) || "—"}</td>
+                      <td className="px-3 py-1.5 text-right tabular-nums">{l.clients ? cad.format(l.vendu) : "—"}</td>
                       {itcloud && (
                         <>
                           <td className="px-3 py-1.5 text-right tabular-nums text-muted-foreground">
                             {l.cote > 0 ? `−${cad.format(l.cote)}` : "—"}
                           </td>
-                          <td className="px-3 py-1.5 text-right tabular-nums">{cad.format(l.net)}</td>
+                          <td className="px-3 py-1.5 text-right tabular-nums">{l.clients ? cad.format(l.net) : "—"}</td>
                         </>
                       )}
                       <td className={`px-3 py-1.5 text-right tabular-nums ${l.profit < 0 ? "text-destructive" : ""}`}>
-                        {cad.format(l.profit)}
+                        {l.clients ? cad.format(l.profit) : "—"}
                       </td>
                       <td className={`px-4 py-1.5 text-right font-medium tabular-nums ${l.profit < 0 ? "text-destructive" : ""}`}>
-                        {cad.format(l.profit * 12)}
+                        {l.clients ? cad.format(l.profit * 12) : "—"}
                       </td>
                     </tr>
                   ))}
@@ -221,19 +233,6 @@ export default async function RevendeursPage() {
             </CardContent>
           </Card>
         </>
-      )}
-
-      {sansClient.length > 0 && (
-        <p className="text-sm text-muted-foreground">
-          Sans client de ce côté :{" "}
-          {sansClient.map((l, i) => (
-            <span key={l.id}>
-              {i > 0 && ", "}
-              <Link href={`/clients/${l.id}`} className="hover:underline">{l.nom}</Link>
-            </span>
-          ))}
-          .
-        </p>
       )}
     </div>
   );
