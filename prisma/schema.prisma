@@ -397,6 +397,9 @@ model ClientService {
   renewalDateManual Boolean       @default(false)
   unitCost          Decimal       @db.Decimal(12, 4) // snapshot coût au moment T
   unitPrice         Decimal       @db.Decimal(12, 4) // snapshot prix de vente
+  // Cote du revendeur propre à ce service ($ par unité par mois). NULL = la
+  // cote réglée sur la fiche du revendeur ; 0 = aucune cote sur ce service.
+  resellerFee       Decimal?      @db.Decimal(10, 2)
   purchaseDate      DateTime?
   renewalDate       DateTime?
   // Fin de la période d'engagement chez ITCloud (commitmentEndDate).

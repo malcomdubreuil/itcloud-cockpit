@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { coteMensuelle } from "@/lib/cote-revendeur";
+import { coteDuService, coteMensuelle } from "@/lib/cote-revendeur";
 
 export const metadata: Metadata = { title: "Clients" };
 
@@ -140,7 +140,7 @@ export default async function ClientsPage({
         services: {
           where: { deletedAt: null, status: "ACTIF", billingMode: "INDIRECT", ...inDivision },
           select: {
-            quantity: true, unitPrice: true, unitCost: true, renewalDate: true, notes: true,
+            quantity: true, unitPrice: true, unitCost: true, renewalDate: true, notes: true, resellerFee: true,
             product: { select: { billingCycle: true, name: true } },
             domain: { select: { name: true, endClientName: true, principal: true } },
           },
@@ -158,7 +158,7 @@ export default async function ClientsPage({
     for (const s of c.services) {
       const months = CYCLE_MONTHS[s.product.billingCycle] ?? 1;
       // Net de la cote du revendeur, s'il y en a un (voir lib/cote-revendeur).
-      const cote = coteMensuelle(division, s.quantity, c.reseller?.resellerFee);
+      const cote = coteMensuelle(division, s.quantity, c.reseller?.resellerFee, coteDuService(c.reseller, s.resellerFee));
       monthly += (Number(s.unitPrice) * s.quantity) / months - cote;
       profit += ((Number(s.unitPrice) - Number(s.unitCost)) * s.quantity) / months - cote;
       if (s.renewalDate && (!nextRenewal || s.renewalDate < nextRenewal)) {

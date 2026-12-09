@@ -560,6 +560,45 @@ export async function updateServicePrice(serviceId: string, price: number) {
   revalidatePath("/services");
 }
 
+/** Cote du revendeur propre à un service, en $ par licence par mois. Égale à
+ *  la cote du revendeur, elle redevient « celle du revendeur » (NULL) : le
+ *  service suivra alors tout changement fait sur la fiche du revendeur. */
+export async function updateServiceResellerFee(serviceId: string, fee: number) {
+  const session = await auth();
+  if (!session?.user) throw new Error("Non authentifié");
+  assertCan(session.user, "services:write");
+  if (!Number.isFinite(fee) || fee < 0 || fee > 1000) throw new Error("Cote invalide");
+
+  const service = await prisma.clientService.findUniqueOrThrow({
+    where: { id: serviceId },
+    select: {
+      id: true, tenantId: true, clientId: true, resellerFee: true,
+      client: { select: { reseller: { select: { resellerFee: true } } } },
+    },
+  });
+  if (service.tenantId !== session.user.tenantId) throw new Error("Introuvable");
+  if (!service.client.reseller) throw new Error("Ce client n'a pas de revendeur.");
+
+  const arrondi = Math.round(fee * 100) / 100;
+  const duRevendeur = Number(service.client.reseller.resellerFee ?? 0);
+  const apres = arrondi === duRevendeur ? null : arrondi;
+  const avant = service.resellerFee === null ? null : Number(service.resellerFee);
+  if (avant === apres) return;
+
+  await prisma.clientService.update({ where: { id: serviceId }, data: { resellerFee: apres } });
+  await audit({
+    tenantId: session.user.tenantId,
+    userId: session.user.id,
+    action: "service.update_reseller_fee",
+    entityType: "ClientService",
+    entityId: service.id,
+    before: { resellerFee: avant },
+    after: { resellerFee: apres },
+  });
+  // La cote change le revenu net partout où ce service est compté.
+  revalidatePath("/", "layout");
+}
+
 // ── Boucle de refacturation ─────────────────────────────────────────────────
 
 function revalidateBillingViews() {

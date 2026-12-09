@@ -19,6 +19,7 @@ import {
   updateServiceNotes,
   updateServiceDomain,
   updateServiceQuantity,
+  updateServiceResellerFee,
 } from "@/app/(dashboard)/services/actions";
 
 // Carte service partagée (page Services + fiche client) : montants en mensuel
@@ -120,6 +121,9 @@ export type ServiceCardData = {
   /** Cote laissée au revendeur de ce client, en $ par licence par mois (côté
    *  ITCloud). La marge et le profit affichés en sont nets. */
   coteLicence?: number;
+  /** Le client a un revendeur : la cote de CE service se change sur place
+   *  (5 $ sur une sauvegarde, 0 pour aucune cote). */
+  coteModifiable?: boolean;
 };
 
 export function ServiceCard({
@@ -370,7 +374,22 @@ export function ServiceCard({
                 {prixAuMois ? suffix : "/mois"}
               </p>
             )}
-            {cote > 0 && (
+            {s.coteModifiable && itcloud ? (
+              <p
+                className="mt-1 flex items-center justify-end gap-1.5 text-xs tabular-nums text-muted-foreground"
+                title="Cote laissée au revendeur sur chaque licence, chaque mois. 0 = aucune cote sur ce service."
+              >
+                cote
+                <MoneyInput
+                  key={cote}
+                  id={s.id}
+                  value={cote}
+                  action={updateServiceResellerFee}
+                  label="Cote du revendeur"
+                />
+                · net {cad.format(prixNet / months)}/mois
+              </p>
+            ) : cote > 0 && (
               <p
                 className="text-xs tabular-nums text-muted-foreground"
                 title="Cote laissée au revendeur sur chaque licence, chaque mois"

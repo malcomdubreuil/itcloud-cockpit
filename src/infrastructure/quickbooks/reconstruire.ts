@@ -200,6 +200,10 @@ function motsCles(s: string): Set<string> {
   return new Set(
     s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
       .replace(/\S+@\S+/g, " ")
+      // Une taille s'écrit de dix façons : « 30Go », « 30 Go », « 30GB »,
+      // « Backup En Ligne 30G Surveillé ». Sans ça, le rabais de 5 $ sous la
+      // sauvegarde de Sport Radical ne retrouvait pas son produit (GI-2026-231).
+      .replace(/(\d+)\s*(?:go|gb|gigs?|g)\b/g, "$1go")
       .split(/[^a-z0-9]+/)
       .map((m) => ALIAS[m] ?? m)
       .filter((m) => m.length > 1 && !MOTS_VIDES.has(m)),

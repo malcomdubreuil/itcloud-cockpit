@@ -17,7 +17,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
-import { coteMensuelle } from "@/lib/cote-revendeur";
+import { coteDuService, coteMensuelle } from "@/lib/cote-revendeur";
 
 // Fiche produit : qui utilise ce produit ? Liste tous les services (donc tous
 // les clients) rattachés, avec quantité, prix et échéance.
@@ -86,6 +86,7 @@ export default async function ProduitPage({ params }: Props) {
           quantity: true,
           unitPrice: true,
           unitCost: true,
+          resellerFee: true,
           status: true,
           billingMode: true,
           renewalDate: true,
@@ -123,7 +124,7 @@ export default async function ProduitPage({ params }: Props) {
     licences += s.quantity;
     if (s.billingMode !== "INDIRECT") continue;
     // Net de la cote du revendeur du client (voir lib/cote-revendeur).
-    const cote = coteMensuelle(product.division, s.quantity, s.client.reseller?.resellerFee);
+    const cote = coteMensuelle(product.division, s.quantity, s.client.reseller?.resellerFee, coteDuService(s.client.reseller, s.resellerFee));
     revenueMonthly += (Number(s.unitPrice) * s.quantity) / months - cote;
     profitMonthly +=
       ((Number(s.unitPrice) - Number(s.unitCost)) * s.quantity) / months - cote;

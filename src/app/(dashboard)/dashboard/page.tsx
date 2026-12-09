@@ -15,7 +15,7 @@ import { nommeurDeCompagnie } from "@/infrastructure/quickbooks/store";
 import { resumeCommissions } from "@/app/(dashboard)/commissions/actions";
 import { dureeDepuis } from "@/lib/commissions";
 import { venduALannee } from "@/lib/prix";
-import { coteMensuelle } from "@/lib/cote-revendeur";
+import { coteDuService, coteMensuelle } from "@/lib/cote-revendeur";
 import { Badge } from "@/components/ui/badge";
 import {
   Card,
@@ -70,7 +70,7 @@ export default async function DashboardPage() {
       prisma.clientService.findMany({
         where: { tenantId, deletedAt: null, status: "ACTIF", billingMode: "INDIRECT", ...inDivision },
         select: {
-          quantity: true, unitPrice: true, unitCost: true,
+          quantity: true, unitPrice: true, unitCost: true, resellerFee: true,
           product: { select: { billingCycle: true } },
           client: { select: { reseller: { select: { resellerFee: true } } } },
         },
@@ -122,7 +122,7 @@ export default async function DashboardPage() {
   for (const s of activeServices) {
     const months = CYCLE_MONTHS[s.product.billingCycle] ?? 1;
     // Net de la cote laissée aux revendeurs : c'est ce qui rentre vraiment.
-    mrr += (Number(s.unitPrice) * s.quantity) / months - coteMensuelle(division, s.quantity, s.client.reseller?.resellerFee);
+    mrr += (Number(s.unitPrice) * s.quantity) / months - coteMensuelle(division, s.quantity, s.client.reseller?.resellerFee, coteDuService(s.client.reseller, s.resellerFee));
     monthlyCost += (Number(s.unitCost) * s.quantity) / months;
     licenses += s.quantity;
   }

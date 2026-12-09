@@ -19,6 +19,7 @@ import {
   updateProductCost,
 } from "./actions";
 import { venduALannee } from "@/lib/prix";
+import { comparerProduits } from "@/lib/ordre-produits";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -88,20 +89,12 @@ export default async function ProduitsPage({
     ...(groupe ? { group: groupe } : {}),
   };
 
-  const [products, total, activeCount, catalogCount, groupsRaw] =
+  // L'ordre ne peut pas venir de la base : elle classe « 100Go » avant
+  // « 10Go ». On classe donc tous les noms ici (par groupe, puis par
+  // grosseur), et on ne charge le détail que de la page affichée.
+  const [tous, activeCount, catalogCount, groupsRaw] =
     await Promise.all([
-      prisma.product.findMany({
-        where,
-        orderBy: [{ group: "asc" }, { name: "asc" }],
-        skip: (page - 1) * PAGE_SIZE,
-        take: PAGE_SIZE,
-        select: {
-          id: true, name: true, group: true, billingCycle: true,
-          msrp: true, partnerCost: true, suggestedPrice: true, priceManual: true, active: true,
-          _count: { select: { services: { where: { status: "ACTIF" } } } },
-        },
-      }),
-      prisma.product.count({ where }),
+      prisma.product.findMany({ where, select: { id: true, name: true, group: true } }),
       prisma.product.count({ where: { tenantId, deletedAt: null, division, active: true } }),
       prisma.product.count({ where: { tenantId, deletedAt: null, division } }),
       prisma.product.findMany({
@@ -111,6 +104,20 @@ export default async function ProduitsPage({
         orderBy: { group: "asc" },
       }),
     ]);
+
+  tous.sort(comparerProduits);
+  const total = tous.length;
+  const idsPage = tous.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map((p) => p.id);
+  const details = await prisma.product.findMany({
+    where: { id: { in: idsPage } },
+    select: {
+      id: true, name: true, group: true, billingCycle: true,
+      msrp: true, partnerCost: true, suggestedPrice: true, priceManual: true, active: true,
+      _count: { select: { services: { where: { status: "ACTIF" } } } },
+    },
+  });
+  const parId = new Map(details.map((d) => [d.id, d]));
+  const products = idsPage.map((id) => parId.get(id)).filter((p): p is (typeof details)[number] => !!p);
 
   const groupNames = groupsRaw.map((g) => g.group).filter(Boolean) as string[];
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));

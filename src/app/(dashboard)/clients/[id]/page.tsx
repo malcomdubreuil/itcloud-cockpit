@@ -15,7 +15,8 @@ import { InternalToggle } from "@/components/internal-toggle";
 import { FacturerGroupe } from "@/components/facturer-groupe";
 import { AjouterService } from "@/components/ajouter-service";
 import { grouperPourFacturation } from "@/lib/groupe-facturation";
-import { coteMensuelle, coteParLicence } from "@/lib/cote-revendeur";
+import { coteDuService, coteMensuelle, coteParLicence } from "@/lib/cote-revendeur";
+import { comparerProduits } from "@/lib/ordre-produits";
 import { nommeurDeCompagnie } from "@/infrastructure/quickbooks/store";
 import { InlineTextInput } from "@/components/inline-text-input";
 import {
@@ -73,7 +74,7 @@ export default async function ClientPage({ params }: Props) {
         where: { deletedAt: null, ...serviceDivisionFilter(division) },
         orderBy: [{ status: "asc" }, { renewalDate: "asc" }],
         select: {
-          id: true, quantity: true, quantityManual: true, renewalDateManual: true, unitCost: true, unitPrice: true,
+          id: true, quantity: true, quantityManual: true, renewalDateManual: true, unitCost: true, unitPrice: true, resellerFee: true,
           status: true, billingMode: true, renewalDate: true,
           lastQbInvoiceNo: true, lastQbInvoiceRealm: true, lastItcloudInvoiceNo: true, notes: true, serverName: true,
           domain: { select: { id: true, name: true, endClientName: true, principal: true } },
@@ -103,7 +104,7 @@ export default async function ClientPage({ params }: Props) {
             // se lit d'un côté à la fois, comme toutes les autres.
             services: {
               where: { deletedAt: null, status: "ACTIF", ...serviceDivisionFilter(division) },
-              select: { renewalDate: true, unitPrice: true, unitCost: true, quantity: true, billingMode: true, product: { select: { billingCycle: true } } },
+              select: { renewalDate: true, unitPrice: true, unitCost: true, quantity: true, billingMode: true, resellerFee: true, product: { select: { billingCycle: true } } },
             },
             _count: { select: { services: { where: { deletedAt: null } } } },
           },
@@ -125,6 +126,8 @@ export default async function ClientPage({ params }: Props) {
       suggestedPrice: true,
     },
   });
+  // Les sauvegardes par grosseur (5, 10, 20 Go…), pas 100 avant 10.
+  produitsDispo.sort(comparerProduits);
 
   const active = client.services.filter((s) => s.status === "ACTIF");
   // Ce que « Facturer tous les services » couvrira : les DIRECT sont facturés
@@ -132,7 +135,6 @@ export default async function ClientPage({ params }: Props) {
   const nbFacturables = active.filter((s) => s.billingMode === "INDIRECT").length;
   // Client d'un revendeur : la cote qu'on lui laisse par licence sort du
   // revenu. Une licence vendue 21 $ avec 1 $ de cote rapporte 20 $.
-  const coteLicence = coteParLicence(division, client.reseller?.resellerFee);
   let monthly = 0;
   let profit = 0;
   let licenses = 0;
@@ -140,7 +142,7 @@ export default async function ClientPage({ params }: Props) {
   for (const s of active) {
     if (s.billingMode !== "INDIRECT") continue; // Direct = facturé par ITCloud
     const months = CYCLE_MONTHS[s.product.billingCycle] ?? 1;
-    const cote = coteMensuelle(division, s.quantity, client.reseller?.resellerFee);
+    const cote = coteMensuelle(division, s.quantity, client.reseller?.resellerFee, coteDuService(client.reseller, s.resellerFee));
     monthly += (Number(s.unitPrice) * s.quantity) / months - cote;
     profit += ((Number(s.unitPrice) - Number(s.unitCost)) * s.quantity) / months - cote;
     coteTotale += cote;
@@ -163,7 +165,7 @@ export default async function ClientPage({ params }: Props) {
         const months = CYCLE_MONTHS[s.product.billingCycle] ?? 1;
         vendu += (Number(s.unitPrice) * s.quantity) / months;
         cout += (Number(s.unitCost) * s.quantity) / months;
-        cote += coteMensuelle(division, s.quantity, client.resellerFee);
+        cote += coteMensuelle(division, s.quantity, client.resellerFee, s.resellerFee);
         licences += s.quantity;
       }
       const proche = c.services.map((s) => s.renewalDate).filter((d): d is Date => !!d).sort((a, b) => a.getTime() - b.getTime())[0];
@@ -198,7 +200,8 @@ export default async function ClientPage({ params }: Props) {
     monthlyBilling: s.monthlyBilling,
     urgencyDays: client.urgencyDays,
     internal: client.internal,
-    coteLicence,
+    coteLicence: coteParLicence(division, client.reseller?.resellerFee, coteDuService(client.reseller, s.resellerFee)),
+    coteModifiable: !!client.reseller && division === "ITCLOUD",
     product: {
       name: s.product.name,
       billingCycle: s.product.billingCycle,
