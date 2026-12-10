@@ -110,7 +110,7 @@ export default async function DashboardPage() {
       // Coûts fixes de la division : un montant global revendu réparti sur
       // plusieurs clients. Sans eux, le profit affiché serait le revenu brut.
       prisma.fixedCost.findMany({
-        where: { tenantId, division, deletedAt: null },
+        where: { tenantId, division, deletedAt: null, active: true },
         select: { amount: true, cycle: true },
       }),
     ]);

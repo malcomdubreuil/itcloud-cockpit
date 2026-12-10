@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  BarChart3,
   Coins,
   Globe,
   HandCoins,
@@ -31,6 +32,8 @@ import { cn } from "@/lib/utils";
 const GROUPES = [
   [
     { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+    // Tout réuni, les deux divisions et les tâches : ne suit pas le basculeur.
+    { href: "/total", label: "Dashboard total", icon: BarChart3 },
     { href: "/clients", label: "Clients", icon: Users },
     { href: "/revendeurs", label: "Revendeurs", icon: Store },
     { href: "/domaines", label: "Domaines", icon: Globe },
