@@ -7,6 +7,21 @@ export function nouveauJeton(): string {
   return randomBytes(24).toString("base64url");
 }
 
+/** Remet une personne dans la liste. La marque « désabonné » des campagnes
+ *  passées tombe aussi : sans ça, leurs pages la diraient encore partie. */
+export async function reabonner(contactId: string, source: string): Promise<void> {
+  await prisma.$transaction([
+    prisma.mailingContact.update({
+      where: { id: contactId },
+      data: { unsubscribedAt: null, consent: "EXPRES", consentSource: source, consentAt: new Date() },
+    }),
+    prisma.mailingDelivery.updateMany({
+      where: { contactId, unsubscribedAt: { not: null } },
+      data: { unsubscribedAt: null },
+    }),
+  ]);
+}
+
 /** Met dans la liste le courriel de toute fiche client qui n'y est pas encore
  *  — revendeurs et leurs clients compris. Fait à l'ouverture des pages de
  *  diffusion : plus de bouton « Importer » à ne pas oublier. Une adresse déjà

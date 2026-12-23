@@ -5,7 +5,7 @@ import { auth } from "@/auth";
 import { assertCan } from "@/application/policies/can";
 import { prisma } from "@/infrastructure/db/prisma";
 import { audit } from "@/infrastructure/db/audit";
-import { nouveauJeton } from "@/infrastructure/db/diffusion";
+import { nouveauJeton, reabonner } from "@/infrastructure/db/diffusion";
 import { emailValide } from "@/lib/diffusion";
 import { tenter } from "@/lib/tenter";
 
@@ -78,17 +78,14 @@ async function basculerAbonnementInterne(contactId: string, abonner: boolean): P
   });
   if (!contact) throw new Error("Contact introuvable");
 
-  await prisma.mailingContact.update({
-    where: { id: contact.id },
-    data: abonner
-      ? {
-          unsubscribedAt: null,
-          consent: "EXPRES",
-          consentSource: "réabonnement manuel",
-          consentAt: new Date(),
-        }
-      : { unsubscribedAt: new Date(), consent: "RETIRE" },
-  });
+  if (abonner) {
+    await reabonner(contact.id, "réabonnement manuel");
+  } else {
+    await prisma.mailingContact.update({
+      where: { id: contact.id },
+      data: { unsubscribedAt: new Date(), consent: "RETIRE" },
+    });
+  }
 
   await audit({
     tenantId: user.tenantId,

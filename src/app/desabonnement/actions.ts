@@ -1,6 +1,7 @@
 "use server";
 
 import { prisma } from "@/infrastructure/db/prisma";
+import { reabonner } from "@/infrastructure/db/diffusion";
 
 // Désabonnement PUBLIC : aucune session requise — c'est le jeton (24 octets
 // aléatoires, propre au contact) qui fait office d'identification. La LCAP
@@ -59,15 +60,7 @@ export async function seReabonner(token: string): Promise<ResultatDesabonnement>
   });
   if (!contact || contact.deletedAt) return { ok: false };
 
-  await prisma.mailingContact.update({
-    where: { id: contact.id },
-    data: {
-      unsubscribedAt: null,
-      consent: "EXPRES",
-      consentSource: "réabonnement via le lien",
-      consentAt: new Date(),
-    },
-  });
+  await reabonner(contact.id, "réabonnement via le lien");
 
   return { ok: true, email: contact.email, dejaFait: false };
 }

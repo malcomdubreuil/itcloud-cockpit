@@ -17,6 +17,7 @@ export function DesabonnementForm({
 }) {
   const [desabonne, setDesabonne] = useState(dejaDesabonne);
   const [message, setMessage] = useState<string | null>(null);
+  const [reabonne, setReabonne] = useState(false);
   const [pending, start] = useTransition();
 
   const bouton =
@@ -41,7 +42,7 @@ export function DesabonnementForm({
               const r = await seReabonner(token);
               if (r.ok) {
                 setDesabonne(false);
-                setMessage(null);
+                setReabonne(true);
               }
             })
           }
@@ -49,6 +50,14 @@ export function DesabonnementForm({
           {pending ? "Un instant…" : "Me réabonner"}
         </button>
       </div>
+    );
+  }
+
+  if (reabonne) {
+    return (
+      <p className="mt-3 text-sm text-emerald-600">
+        C&apos;est fait : <strong>{email}</strong> est de nouveau dans la liste.
+      </p>
     );
   }
 
