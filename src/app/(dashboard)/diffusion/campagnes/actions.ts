@@ -1,5 +1,6 @@
 "use server";
 
+import { randomBytes } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
@@ -354,6 +355,31 @@ async function arreterEnvoiInterne(campaignId: string): Promise<void> {
   });
 
   revalidatePath(`/diffusion/campagnes/${campaignId}`);
+}
+
+/** Range une image dans la base et rend son identifiant. Elle arrive déjà
+ *  réduite par le navigateur ; on vérifie quand même ce qu'elle est, parce
+ *  qu'elle sera servie publiquement. */
+async function televerserImageInterne(formData: FormData): Promise<string> {
+  const user = await requireUser();
+  const fichier = formData.get("image");
+  const l = Number(formData.get("largeur"));
+  const h = Number(formData.get("hauteur"));
+  const taille = (n: number) => Number.isInteger(n) && n > 0 && n < 100_000;
+  if (!(fichier instanceof File) || !taille(l) || !taille(h)) throw new Error("Image illisible.");
+  if (fichier.size > 3_000_000) throw new Error("Image trop lourde (3 Mo maximum).");
+  const data = Buffer.from(await fichier.arrayBuffer());
+  const debut = data.subarray(0, 4).toString("hex");
+  const ext = debut.startsWith("ffd8ff") ? "jpg" : debut === "89504e47" ? "png" : debut === "47494638" ? "gif" : null;
+  if (!ext) throw new Error("Choisis une image JPG, PNG ou GIF.");
+
+  const id = `${l}x${h}-${randomBytes(6).toString("hex")}.${ext}`;
+  await prisma.mailingImage.create({ data: { id, tenantId: user.tenantId, data } });
+  return id;
+}
+
+export async function televerserImage(formData: FormData) {
+  return tenter(() => televerserImageInterne(formData));
 }
 
 export async function creerCampagne(formData: FormData) {

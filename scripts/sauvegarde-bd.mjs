@@ -26,6 +26,7 @@ import mariadb from "mariadb";
 const JOURS_GARDES = 31;
 const MINIMUM_GARDE = 30;
 const LIGNES_PAR_INSERT = 200;
+const POIDS_PAR_INSERT = 1_000_000; // les images : loin sous max_allowed_packet
 const PREFIXE = "cockpit-";
 
 if (!process.env.DATABASE_URL) {
@@ -95,15 +96,19 @@ try {
     await ecrire(`DROP TABLE IF EXISTS ${nom};\n${creation};\n\n`);
     let lignes = 0;
     let lot = [];
+    let poids = 0;
     const vider = async () => {
       if (!lot.length) return;
       await ecrire(`INSERT INTO ${nom} VALUES\n${lot.join(",\n")};\n`);
       lot = [];
+      poids = 0;
     };
     for await (const ligne of conn.queryStream({ sql: `SELECT * FROM ${nom}`, rowsAsArray: true })) {
-      lot.push(`(${ligne.map((v) => conn.escape(v)).join(",")})`);
+      const texte = `(${ligne.map((v) => (Buffer.isBuffer(v) ? `x'${v.toString("hex")}'` : conn.escape(v))).join(",")})`;
+      lot.push(texte);
+      poids += texte.length;
       lignes += 1;
-      if (lot.length >= LIGNES_PAR_INSERT) await vider();
+      if (lot.length >= LIGNES_PAR_INSERT || poids > POIDS_PAR_INSERT) await vider();
     }
     await vider();
     await ecrire("\n");

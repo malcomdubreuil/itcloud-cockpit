@@ -17,6 +17,7 @@ const LIMITS: { prefix: string; max: number; methode?: string }[] = [
   // Gmail et Outlook chargent les images de tous leurs abonnés depuis les
   // mêmes adresses : une limite basse ferait perdre des ouvertures.
   { prefix: "/api/diffusion/ouverture", max: 3000 },
+  { prefix: "/api/diffusion/image", max: 3000 },
   { prefix: "/api/diffusion/abonnement", max: 10 },
   { prefix: "/api", max: 100 }, // API : 100/min
 ];

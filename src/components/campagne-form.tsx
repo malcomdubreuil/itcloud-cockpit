@@ -7,8 +7,8 @@ import { Button } from "@/components/ui/button";
 import { lire } from "@/lib/tenter";
 import { creerCampagne } from "@/app/(dashboard)/diffusion/campagnes/actions";
 import { ChoixDestinataires } from "@/components/choix-destinataires";
+import { MessageCampagne } from "@/components/message-campagne";
 import type { CategorieDiffusion, ContactChoisissable } from "@/lib/diffusion";
-import { cn } from "@/lib/utils";
 
 // Création d'une campagne. Le segment se choisit ici et reste modifiable tant
 // que la campagne est en brouillon.
@@ -74,17 +74,7 @@ export function CampagneForm({
         </label>
       </div>
 
-      <label className="block space-y-1 text-xs text-muted-foreground">
-        Message
-        <textarea
-          name="bodyHtml"
-          rows={8}
-          disabled={pending}
-          required
-          placeholder="Bonjour,&#10;&#10;Voici les nouveautés…"
-          className={cn(champ, "h-auto py-2 font-mono text-xs leading-relaxed")}
-        />
-      </label>
+      <MessageCampagne desactive={pending} />
 
       <ChoixDestinataires categories={categories} contacts={contacts} desactive={pending} />
 

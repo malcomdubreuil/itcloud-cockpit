@@ -29,6 +29,8 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  // 1 Mo par défaut : trop peu pour une image de courriel.
+  experimental: { serverActions: { bodySizeLimit: "4mb" } },
   turbopack: {
     root: __dirname,
   },

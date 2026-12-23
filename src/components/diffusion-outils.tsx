@@ -1,15 +1,15 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { Download, Loader2, Plus, UserPlus } from "lucide-react";
+import { Loader2, Plus, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { lire } from "@/lib/tenter";
-import { ajouterContact, importerDepuisClients } from "@/app/(dashboard)/diffusion/actions";
+import { ajouterContact } from "@/app/(dashboard)/diffusion/actions";
 import { cn } from "@/lib/utils";
 
-// Outils de la liste : importer les courriels déjà inscrits sur les fiches
-// clients, et ajouter un contact à la main (un client peut en avoir plusieurs).
+// Ajouter un contact à la main (un client peut en avoir plusieurs). Les
+// courriels des fiches clients, eux, entrent tout seuls dans la liste.
 
 const champ =
   "h-8 rounded-md border border-input bg-transparent px-2 text-sm focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none";
@@ -23,19 +23,6 @@ export function DiffusionOutils({ clients }: { clients: ClientOption[] }) {
   const [role, setRole] = useState("");
   const [clientId, setClientId] = useState("");
   const [pending, start] = useTransition();
-
-  const importer = () =>
-    start(async () => {
-      try {
-        const r = lire(await importerDepuisClients());
-        toast.success(
-          `${r.crees} contact${r.crees > 1 ? "s" : ""} importé${r.crees > 1 ? "s" : ""} · ${r.ignores} déjà présent${r.ignores > 1 ? "s" : ""} · ${r.invalides} adresse${r.invalides > 1 ? "s" : ""} inutilisable${r.invalides > 1 ? "s" : ""}`,
-          { duration: 10000 },
-        );
-      } catch (e) {
-        toast.error(e instanceof Error ? e.message : "Échec de l'import");
-      }
-    });
 
   const ajouter = () =>
     start(async () => {
@@ -59,10 +46,6 @@ export function DiffusionOutils({ clients }: { clients: ClientOption[] }) {
   return (
     <div className="flex flex-col items-end gap-2">
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="outline" disabled={pending} onClick={importer}>
-          {pending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
-          Importer les courriels des fiches clients
-        </Button>
         <Button size="sm" onClick={() => setOuvert((v) => !v)}>
           <Plus className="h-3.5 w-3.5" /> Ajouter un contact
         </Button>

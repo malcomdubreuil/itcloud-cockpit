@@ -31,6 +31,7 @@ model Tenant {
   recurringTasks     RecurringTask[]
   mailingContacts    MailingContact[]
   mailingCampaigns   MailingCampaign[]
+  mailingImages MailingImage[]
   stickyNotes        StickyNote[]
   qboCustomers       QboCustomer[]
   domains            Domain[]
@@ -814,6 +815,18 @@ model MailingContact {
   @@unique([tenantId, email])
   @@index([tenantId, clientId])
   @@index([tenantId, active])
+}
+
+// Images insérées dans les courriels. Dans la base plutôt que sur le disque :
+// elles suivent les sauvegardes et survivent à un redéploiement.
+model MailingImage {
+  id        String   @id @db.VarChar(40) // « 1088x600-a1b2c3d4e5f6.jpg » : la taille s'y lit
+  tenantId  String
+  tenant    Tenant   @relation(fields: [tenantId], references: [id])
+  data      Bytes    @db.MediumBlob
+  createdAt DateTime @default(now())
+
+  @@index([tenantId])
 }
 
 model MailingCampaign {

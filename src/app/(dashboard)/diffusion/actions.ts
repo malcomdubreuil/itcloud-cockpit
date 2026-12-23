@@ -1,11 +1,11 @@
 "use server";
 
-import { randomBytes } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { auth } from "@/auth";
 import { assertCan } from "@/application/policies/can";
 import { prisma } from "@/infrastructure/db/prisma";
 import { audit } from "@/infrastructure/db/audit";
+import { nouveauJeton } from "@/infrastructure/db/diffusion";
 import { emailValide } from "@/lib/diffusion";
 import { tenter } from "@/lib/tenter";
 
@@ -19,79 +19,6 @@ async function requireUser() {
   return session.user;
 }
 
-/** Jeton du lien de désabonnement : imprévisible et permanent. */
-function nouveauJeton(): string {
-  return randomBytes(24).toString("base64url");
-}
-
-
-/** Reprend le courriel inscrit sur chaque fiche client et en fait un contact.
- *  Idempotent : une adresse déjà connue est ignorée, jamais dupliquée ni
- *  réabonnée (un désabonnement doit survivre aux imports). */
-async function importerDepuisClientsInterne(): Promise<{
-  crees: number;
-  ignores: number;
-  invalides: number;
-}> {
-  const user = await requireUser();
-
-  const clients = await prisma.client.findMany({
-    where: { tenantId: user.tenantId, deletedAt: null, email: { not: null } },
-    select: { id: true, email: true, contactName: true, companyName: true },
-  });
-
-  const existants = new Set(
-    (
-      await prisma.mailingContact.findMany({
-        where: { tenantId: user.tenantId },
-        select: { email: true },
-      })
-    ).map((c) => c.email.toLowerCase()),
-  );
-
-  let crees = 0;
-  let ignores = 0;
-  let invalides = 0;
-
-  for (const c of clients) {
-    const email = (c.email ?? "").trim().toLowerCase();
-    if (!emailValide(email)) {
-      invalides++;
-      continue;
-    }
-    if (existants.has(email)) {
-      ignores++;
-      continue;
-    }
-    await prisma.mailingContact.create({
-      data: {
-        tenantId: user.tenantId,
-        clientId: c.id,
-        email,
-        name: c.contactName || c.companyName,
-        // Client actif = consentement tacite (LCAP), valable 2 ans après la
-        // dernière transaction. La source est tracée pour la preuve.
-        consent: "TACITE",
-        consentSource: "import ERP",
-        consentAt: new Date(),
-        unsubToken: nouveauJeton(),
-      },
-    });
-    existants.add(email);
-    crees++;
-  }
-
-  await audit({
-    tenantId: user.tenantId,
-    userId: user.id,
-    action: "mailing.import_clients",
-    entityType: "MailingContact",
-    after: { crees, ignores, invalides },
-  });
-
-  revalidatePath("/diffusion");
-  return { crees, ignores, invalides };
-}
 
 async function ajouterContactInterne(formData: FormData): Promise<void> {
   const user = await requireUser();
@@ -199,10 +126,6 @@ async function supprimerContactInterne(contactId: string): Promise<void> {
   });
 
   revalidatePath("/diffusion");
-}
-
-export async function importerDepuisClients() {
-  return tenter(() => importerDepuisClientsInterne());
 }
 
 export async function ajouterContact(formData: FormData) {

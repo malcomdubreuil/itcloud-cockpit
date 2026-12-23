@@ -27,7 +27,6 @@ export function ChoixDestinataires({
 }) {
   const [recherche, setRecherche] = useState("");
   const [categorie, setCategorie] = useState("");
-  const [avecRevendeurs, setAvecRevendeurs] = useState(false);
   const [seulementCoches, setSeulementCoches] = useState(selectionInitiale.length > 0);
   // On ne garde que ceux encore joignables : un désabonné sort de lui-même.
   const [choisis, setChoisis] = useState<Set<string>>(() => {
@@ -35,18 +34,15 @@ export function ChoixDestinataires({
     return new Set(selectionInitiale.filter((id) => valides.has(id)));
   });
 
-  const { visibles, caches } = useMemo(() => {
-    const base = contacts.filter(
+  const visibles = useMemo(
+    () => contacts.filter(
       (c) =>
         (!categorie || (categorie === "SANS_CLIENT" ? !c.client : c.categories.includes(categorie))) &&
         correspondMots([c.email, c.name, c.client, c.via].filter(Boolean).join(" "), recherche) &&
         (!seulementCoches || choisis.has(c.id)),
-    );
-    // Un client facturé par un revendeur appartient au revendeur : lui écrire
-    // directement doit être un choix, pas un accident de « tout cocher ».
-    const vus = avecRevendeurs ? base : base.filter((c) => !c.via || choisis.has(c.id));
-    return { visibles: vus, caches: base.length - vus.length };
-  }, [contacts, categorie, recherche, seulementCoches, choisis, avecRevendeurs]);
+    ),
+    [contacts, categorie, recherche, seulementCoches, choisis],
+  );
 
   const changer = (ids: string[], cocher: boolean) =>
     setChoisis((v) => {
@@ -96,10 +92,6 @@ export function ChoixDestinataires({
             className={cn(champ, "w-72 pl-7")}
           />
         </span>
-        <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <input type="checkbox" checked={avecRevendeurs} onChange={(e) => setAvecRevendeurs(e.target.checked)} className="h-4 w-4" />
-          montrer les clients de revendeurs
-        </label>
       </div>
 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
@@ -149,7 +141,6 @@ export function ChoixDestinataires({
       </div>
       <p className="text-xs text-muted-foreground">
         Seuls les cochés reçoivent le courriel. Les désabonnés n&apos;apparaissent jamais.
-        {caches > 0 && ` ${caches} client${caches > 1 ? "s" : ""} de revendeurs caché${caches > 1 ? "s" : ""}.`}
       </p>
     </fieldset>
   );

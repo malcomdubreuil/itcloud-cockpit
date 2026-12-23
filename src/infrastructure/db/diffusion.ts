@@ -1,5 +1,38 @@
+import { randomBytes } from "node:crypto";
 import { prisma } from "@/infrastructure/db/prisma";
-import type { CategorieDiffusion, ContactChoisissable } from "@/lib/diffusion";
+import { emailValide, type CategorieDiffusion, type ContactChoisissable } from "@/lib/diffusion";
+
+/** Jeton du lien de désabonnement : imprévisible et permanent. */
+export function nouveauJeton(): string {
+  return randomBytes(24).toString("base64url");
+}
+
+/** Met dans la liste le courriel de toute fiche client qui n'y est pas encore
+ *  — revendeurs et leurs clients compris. Fait à l'ouverture des pages de
+ *  diffusion : plus de bouton « Importer » à ne pas oublier. Une adresse déjà
+ *  connue n'est jamais retouchée, même retirée ou désabonnée. */
+export async function completerAbonnes(tenantId: string): Promise<void> {
+  const [clients, connus] = await Promise.all([
+    prisma.client.findMany({
+      where: { tenantId, deletedAt: null, email: { not: null } },
+      select: { id: true, email: true, contactName: true, companyName: true },
+    }),
+    prisma.mailingContact.findMany({ where: { tenantId }, select: { email: true } }),
+  ]);
+  const vus = new Set(connus.map((c) => c.email.toLowerCase()));
+  const nouveaux = clients.flatMap((c) => {
+    const email = (c.email ?? "").trim().toLowerCase();
+    if (!emailValide(email) || vus.has(email)) return [];
+    vus.add(email);
+    return [{
+      tenantId, clientId: c.id, email, name: c.contactName || c.companyName,
+      // Client actif = consentement tacite (LCAP), valable 2 ans après la
+      // dernière transaction. La source est tracée pour la preuve.
+      consent: "TACITE", consentSource: "import ERP", consentAt: new Date(), unsubToken: nouveauJeton(),
+    }];
+  });
+  if (nouveaux.length) await prisma.mailingContact.createMany({ data: nouveaux, skipDuplicates: true });
+}
 
 // Les abonnés JOIGNABLES et leurs catégories, déduites des services actifs de
 // leur client : aucune liste à tenir à la main. Un désabonné n'est même pas
@@ -11,6 +44,7 @@ export async function contactsChoisissables(tenantId: string): Promise<{
   contacts: ContactChoisissable[];
   categories: CategorieDiffusion[];
 }> {
+  await completerAbonnes(tenantId);
   const [contacts, services] = await Promise.all([
     prisma.mailingContact.findMany({
       where: { tenantId, deletedAt: null, active: true, unsubscribedAt: null, bouncedAt: null, consent: { not: "RETIRE" } },

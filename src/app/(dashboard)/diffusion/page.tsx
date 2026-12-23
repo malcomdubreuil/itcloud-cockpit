@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { Mail } from "lucide-react";
 import { auth } from "@/auth";
 import { prisma } from "@/infrastructure/db/prisma";
+import { completerAbonnes } from "@/infrastructure/db/diffusion";
 import { filtreMots } from "@/lib/recherche";
 import { DiffusionOutils } from "@/components/diffusion-outils";
 import { ContactActions } from "@/components/contact-actions";
@@ -37,6 +38,8 @@ export default async function DiffusionPage({
   const session = await auth();
   if (!session?.user) redirect("/login");
   const tenantId = session.user.tenantId;
+
+  await completerAbonnes(tenantId);
 
   const { q = "", statut = "abonnes", page: pageRaw } = await searchParams;
   const page = Math.max(1, parseInt(pageRaw ?? "1") || 1);
@@ -172,8 +175,7 @@ export default async function DiffusionPage({
           <CardContent className="flex flex-col items-center gap-2 py-16 text-center">
             <Mail className="h-8 w-8 text-muted-foreground" />
             <p className="text-sm text-muted-foreground">
-              Aucun abonné pour l&apos;instant. Commence par{" "}
-              <strong>importer les courriels des fiches clients</strong>.
+              Personne à afficher ici.
             </p>
           </CardContent>
         </Card>

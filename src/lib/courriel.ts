@@ -2,6 +2,8 @@
 // message MIME. Helpers purs (aucun accès BD) pour rester testables et
 // utilisables aussi bien depuis la file d'attente que depuis l'aperçu.
 
+import { corpsVersHtml, echapper } from "@/lib/corps-courriel";
+
 export type Expediteur = {
   /** Nom affiché, ex. « God-Info ». */
   nom: string;
@@ -42,26 +44,6 @@ function b64Lignes(texte: string): string {
 }
 
 // ── Corps du message ─────────────────────────────────────────────────────
-
-function echapper(s: string): string {
-  return s
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
-/** Le champ « Message » accepte du texte simple OU du HTML. On détecte : si
- *  aucune balise n'est présente, on convertit les sauts de ligne — sinon on
- *  respecte le HTML écrit. */
-export function corpsVersHtml(corps: string): string {
-  const aDuHtml = /<(p|br|div|a|ul|ol|li|h[1-6]|strong|em|table|img)\b/i.test(corps);
-  if (aDuHtml) return corps;
-  return corps
-    .split(/\n{2,}/)
-    .map((par) => `<p>${echapper(par).replace(/\n/g, "<br>")}</p>`)
-    .join("\n");
-}
 
 /** Version texte, pour les clients qui ne lisent pas le HTML et — surtout —
  *  pour les filtres antipourriel : un message HTML sans équivalent texte est
@@ -174,9 +156,11 @@ export type OptionsMessage = {
  *  les factures). */
 export function construireMime(o: OptionsMessage): string {
   const exp = o.expediteur;
-  const html = envelopperHtml(corpsVersHtml(o.corps), exp, o.lienDesabo, o.pixel);
+  // Dans une boîte de réception, une image doit porter une adresse complète.
+  const corps = corpsVersHtml(o.corps, new URL(o.lienDesabo).origin);
+  const html = envelopperHtml(corps, exp, o.lienDesabo, o.pixel);
   const texte = envelopperTexte(
-    htmlVersTexte(corpsVersHtml(o.corps)),
+    htmlVersTexte(corps),
     exp,
     o.lienDesabo,
   );

@@ -11,7 +11,7 @@ import { EtatEnvoi } from "@/components/etat-envoi";
 import { graphEstConfigure, lireConfigGraph } from "@/infrastructure/microsoft/graph";
 import { reponsesActives } from "@/infrastructure/microsoft/reponses";
 import { contactsChoisissables } from "@/infrastructure/db/diffusion";
-import { corpsVersHtml, htmlVersTexte } from "@/lib/courriel";
+import { ApercuMessage } from "@/components/apercu-message";
 import {
   calculerAvancement,
   decrireSegment,
@@ -226,7 +226,7 @@ export default async function CampagnePage({
       ) : (
         <details className="rounded-md border p-4 text-sm">
           <summary className="cursor-pointer font-medium">Voir le message envoyé — « {c.subject} »</summary>
-          <pre className="mt-3 font-sans whitespace-pre-wrap text-muted-foreground">{htmlVersTexte(corpsVersHtml(c.bodyHtml))}</pre>
+          <ApercuMessage corps={c.bodyHtml} className="mt-3 h-96 w-full rounded-md border bg-white" />
         </details>
       )}
 
