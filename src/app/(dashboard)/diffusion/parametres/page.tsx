@@ -5,6 +5,7 @@ import { prisma } from "@/infrastructure/db/prisma";
 import { DiffusionTabs } from "@/components/diffusion-tabs";
 import { ReglagesDiffusionForm } from "@/components/reglages-diffusion-form";
 import { graphEstConfigure } from "@/infrastructure/microsoft/graph";
+import { reponsesActives } from "@/infrastructure/microsoft/reponses";
 import { lireReglages } from "@/lib/reglages-diffusion";
 
 export const metadata: Metadata = { title: "Paramètres de diffusion" };
@@ -33,6 +34,15 @@ export default async function ParametresDiffusionPage() {
         reglages={lireReglages(tenant?.settings)}
         graphConfigure={graphEstConfigure()}
       />
+
+      <div className="rounded-md border bg-muted/40 p-4 text-sm">
+        <p className="font-medium">Savoir qui a répondu {(await reponsesActives()) && "— actif"}</p>
+        <p className="mt-1 text-muted-foreground">
+          {(await reponsesActives())
+            ? "L'ERP regarde aux 10 minutes qui a répondu à une campagne. Il lit l'expéditeur, le sujet et la date, jamais le contenu."
+            : "Il manque une permission dans Microsoft Entra : application « ERP Cockpit - Diffusion » → API permissions → Microsoft Graph → Application permissions → Mail.ReadBasic.All, puis « Grant admin consent ». Elle donne l'expéditeur, le sujet et la date des courriels de la boîte d'envoi, jamais leur contenu."}
+        </p>
+      </div>
 
       <div className="rounded-md border bg-muted/40 p-4 text-sm">
         <p className="font-medium">Rythme d&apos;envoi</p>

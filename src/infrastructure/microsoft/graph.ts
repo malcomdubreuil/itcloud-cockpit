@@ -101,6 +101,14 @@ export async function obtenirJeton(cfg = lireConfigGraph()): Promise<string> {
   return cache.jeton;
 }
 
+/** Les permissions inscrites dans le jeton (« Mail.Send », …). */
+export async function permissionsDuJeton(): Promise<string[]> {
+  const charge = JSON.parse(
+    Buffer.from((await obtenirJeton()).split(".")[1], "base64url").toString("utf8"),
+  ) as { roles?: string[] };
+  return charge.roles ?? [];
+}
+
 /** Vide le cache — utile après un changement de secret. */
 export function oublierJeton(): void {
   cache = null;

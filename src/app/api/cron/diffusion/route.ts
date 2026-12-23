@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
 import { env } from "@/lib/env";
 import { traiterFile, LOT_PAR_PASSAGE } from "@/infrastructure/microsoft/envoi-campagne";
+import { releverReponses } from "@/infrastructure/microsoft/reponses";
 
 // File d'attente de la liste de diffusion.
 //
 // À appeler toutes les minutes par le cron du serveur :
 //   curl -s -H "Authorization: Bearer $CRON_SECRET" \
-//        https://erp.god-info.com/api/cron/diffusion
+//        https://www.erp.god-info.com/api/cron/diffusion
 //
 // Chaque passage traite un petit lot puis rend la main. Rien ne se passe s'il
 // n'y a aucune campagne en cours : l'appel est alors quasi gratuit.
@@ -42,7 +43,12 @@ async function executer(req: Request) {
 
   try {
     const r = await traiterFile({ max });
-    return NextResponse.json({ ok: true, ...r });
+    // Une lecture de boîte en échec ne doit jamais bloquer les envois.
+    const reponses = await releverReponses().catch((e) => {
+      console.error("[cron/diffusion] réponses", e instanceof Error ? e.message : e);
+      return 0;
+    });
+    return NextResponse.json({ ok: true, ...r, reponses });
   } catch (e) {
     const msg = e instanceof Error ? e.message : "Échec inconnu";
     console.error("[cron/diffusion]", msg);

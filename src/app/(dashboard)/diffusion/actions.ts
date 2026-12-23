@@ -6,7 +6,8 @@ import { auth } from "@/auth";
 import { assertCan } from "@/application/policies/can";
 import { prisma } from "@/infrastructure/db/prisma";
 import { audit } from "@/infrastructure/db/audit";
-import { emailValide, whereDuSegment, type Segment } from "@/lib/diffusion";
+import { emailValide } from "@/lib/diffusion";
+import { tenter } from "@/lib/tenter";
 
 // Liste de diffusion — abonnés. Aucun envoi ici : cette étape ne fait que
 // constituer et entretenir la liste (livraison 1).
@@ -24,16 +25,10 @@ function nouveauJeton(): string {
 }
 
 
-/** Compte les destinataires d'un segment — sert à l'aperçu avant envoi. */
-export async function compterSegment(segment: Segment): Promise<number> {
-  const user = await requireUser();
-  return prisma.mailingContact.count({ where: whereDuSegment(user.tenantId, segment) });
-}
-
 /** Reprend le courriel inscrit sur chaque fiche client et en fait un contact.
  *  Idempotent : une adresse déjà connue est ignorée, jamais dupliquée ni
  *  réabonnée (un désabonnement doit survivre aux imports). */
-export async function importerDepuisClients(): Promise<{
+async function importerDepuisClientsInterne(): Promise<{
   crees: number;
   ignores: number;
   invalides: number;
@@ -98,7 +93,7 @@ export async function importerDepuisClients(): Promise<{
   return { crees, ignores, invalides };
 }
 
-export async function ajouterContact(formData: FormData): Promise<void> {
+async function ajouterContactInterne(formData: FormData): Promise<void> {
   const user = await requireUser();
   const email = String(formData.get("email") ?? "").trim().toLowerCase();
   const name = String(formData.get("name") ?? "").trim().slice(0, 191);
@@ -109,12 +104,18 @@ export async function ajouterContact(formData: FormData): Promise<void> {
 
   const existant = await prisma.mailingContact.findFirst({
     where: { tenantId: user.tenantId, email },
-    select: { id: true },
+    select: { id: true, deletedAt: true, unsubscribedAt: true },
   });
-  if (existant) throw new Error("Cette adresse est déjà dans la liste.");
+  if (existant?.unsubscribedAt) {
+    throw new Error("Cette personne s'est désabonnée : elle seule peut se réabonner.");
+  }
+  if (existant && !existant.deletedAt) throw new Error("Cette adresse est déjà dans la liste.");
 
-  const created = await prisma.mailingContact.create({
-    data: {
+  // Une adresse supprimée puis rajoutée reprend sa fiche (et son historique).
+  const created = await prisma.mailingContact.upsert({
+    where: { tenantId_email: { tenantId: user.tenantId, email } },
+    update: { deletedAt: null, active: true, clientId: clientId || null, name: name || null, role: role || null },
+    create: {
       tenantId: user.tenantId,
       clientId: clientId || null,
       email,
@@ -142,7 +143,7 @@ export async function ajouterContact(formData: FormData): Promise<void> {
 
 /** Désabonne / réabonne à la main. Le retrait est toujours possible ; le
  *  réabonnement exige d'assumer un consentement — on le trace comme tel. */
-export async function basculerAbonnement(contactId: string, abonner: boolean): Promise<void> {
+async function basculerAbonnementInterne(contactId: string, abonner: boolean): Promise<void> {
   const user = await requireUser();
   const contact = await prisma.mailingContact.findFirst({
     where: { id: contactId, tenantId: user.tenantId, deletedAt: null },
@@ -175,7 +176,7 @@ export async function basculerAbonnement(contactId: string, abonner: boolean): P
   revalidatePath("/diffusion");
 }
 
-export async function supprimerContact(contactId: string): Promise<void> {
+async function supprimerContactInterne(contactId: string): Promise<void> {
   const user = await requireUser();
   const contact = await prisma.mailingContact.findFirst({
     where: { id: contactId, tenantId: user.tenantId, deletedAt: null },
@@ -198,4 +199,20 @@ export async function supprimerContact(contactId: string): Promise<void> {
   });
 
   revalidatePath("/diffusion");
+}
+
+export async function importerDepuisClients() {
+  return tenter(() => importerDepuisClientsInterne());
+}
+
+export async function ajouterContact(formData: FormData) {
+  return tenter(() => ajouterContactInterne(formData));
+}
+
+export async function basculerAbonnement(contactId: string, abonner: boolean) {
+  return tenter(() => basculerAbonnementInterne(contactId, abonner));
+}
+
+export async function supprimerContact(contactId: string) {
+  return tenter(() => supprimerContactInterne(contactId));
 }

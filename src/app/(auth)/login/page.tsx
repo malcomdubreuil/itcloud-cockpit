@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import Image from "next/image";
 import { Button } from "@/components/ui/button";
 import {
@@ -18,6 +18,10 @@ const initialState: LoginState = {};
 
 export default function LoginPage() {
   const [state, formAction, pending] = useActionState(loginAction, initialState);
+  // Gardés ici : React vide le formulaire après chaque envoi, et il fallait
+  // retaper son mot de passe pour pouvoir entrer le code.
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-muted/40 p-4">
@@ -54,6 +58,8 @@ export default function LoginPage() {
                 autoComplete="email"
                 required
                 placeholder="toi@entreprise.ca"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
               />
             </div>
             <div className="space-y-2">
@@ -64,20 +70,25 @@ export default function LoginPage() {
                 type="password"
                 autoComplete="current-password"
                 required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
               />
             </div>
             {state.mfaRequired && (
               <div className="space-y-2">
-                <Label htmlFor="totp">Code d&apos;authentification (MFA)</Label>
+                <Label htmlFor="totp">Code de ton application d&apos;authentification</Label>
                 <Input
                   id="totp"
                   name="totp"
-                  inputMode="numeric"
-                  pattern="[0-9]{6}"
-                  maxLength={6}
+                  autoFocus
+                  required
+                  maxLength={20}
                   placeholder="123456"
                   autoComplete="one-time-code"
                 />
+                <p className="text-xs text-muted-foreground">
+                  Téléphone perdu ? Entre un de tes codes de secours à la place.
+                </p>
               </div>
             )}
             {state.error && (

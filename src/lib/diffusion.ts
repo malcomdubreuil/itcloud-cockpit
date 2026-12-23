@@ -1,21 +1,24 @@
 // Liste de diffusion : helpers purs, partagés serveur/client.
 
-/** Critères de ciblage d'une campagne. Tous facultatifs et cumulatifs :
- *  vide = tous les abonnés actifs. Les segments se DÉDUISENT des services du
- *  client — aucune liste à maintenir à la main. */
-export type Segment = {
-  /** Clients ayant au moins un service actif dans cette division. */
-  division?: "ITCLOUD" | "HEBERGEMENT";
-  /** Groupe de produit (ex. « Microsoft 365 NCE… », un groupe antivirus). */
-  groupeProduit?: string;
-  /** Recherche libre dans le nom du produit (ex. « antivirus », « 365 »). */
-  produitContient?: string;
-  /** Inclure les contacts sans fiche client (abonnés venus du site web). */
-  inclureSansClient?: boolean;
-  /** Destinataires choisis un par un. Quand cette liste est remplie, elle
-   *  REMPLACE les critères : « ces dix-là, précisément » ne se combine pas
-   *  avec « tous les clients Hébergement » sans devenir incompréhensible. */
-  contactIds?: string[];
+/** Destinataires d'une campagne : exactement les personnes cochées. Les
+ *  catégories ne servent qu'à cocher plus vite, à l'écran. */
+export type Segment = { contactIds?: string[] };
+
+export type CategorieDiffusion = {
+  cle: string;
+  division: "ITCLOUD" | "HEBERGEMENT";
+  label: string;
+  nombre: number;
+};
+
+export type ContactChoisissable = {
+  id: string;
+  email: string;
+  name: string | null;
+  client: string | null;
+  /** Revendeur qui facture ce client, s'il y en a un. */
+  via: string | null;
+  categories: string[];
 };
 
 export const CONSENT_LABEL: Record<string, string> = {
@@ -24,18 +27,17 @@ export const CONSENT_LABEL: Record<string, string> = {
   RETIRE: "Retiré",
 };
 
-/** Décrit un segment en une phrase lisible, pour l'écran et l'historique. */
 export function decrireSegment(s: Segment): string {
-  if (s.contactIds?.length) {
-    const n = s.contactIds.length;
-    return `${n} destinataire${n > 1 ? "s" : ""} choisi${n > 1 ? "s" : ""} à la main`;
-  }
-  const bouts: string[] = [];
-  if (s.division) bouts.push(s.division === "ITCLOUD" ? "clients ITCloud" : "clients Hébergement");
-  if (s.groupeProduit) bouts.push(`groupe « ${s.groupeProduit} »`);
-  if (s.produitContient) bouts.push(`produit contenant « ${s.produitContient} »`);
-  if (s.inclureSansClient) bouts.push("+ abonnés du site web");
-  return bouts.length ? bouts.join(" · ") : "tous les abonnés actifs";
+  const n = s.contactIds?.length ?? 0;
+  return n ? `${n} destinataire${n > 1 ? "s" : ""} choisi${n > 1 ? "s" : ""}` : "aucun destinataire choisi";
+}
+
+/** « RE: Infolettre » répond-il à « Infolettre » ? Les réponses automatiques
+ *  d'absence (« Réponse automatique : … ») ne comptent pas. */
+export function estReponseA(sujet: string, sujetCampagne: string): boolean {
+  const prefixes = /^\s*(?:(?:re|ré|rép)\s*(?:\[\d+\])?\s*:\s*)+/i;
+  const net = (t: string) => t.replace(prefixes, "").replace(/\s+/g, " ").trim().toLowerCase();
+  return prefixes.test(sujet) && net(sujet) === net(sujetCampagne);
 }
 
 /** Une adresse est-elle plausible ? Volontairement simple : on ne bloque pas
@@ -48,61 +50,24 @@ export function emailValide(email: string): boolean {
   return !!m && m[1].includes(".") && !m[1].startsWith(".") && !m[1].endsWith(".");
 }
 
-/** Construit le filtre Prisma d un segment. Vit ici (et non dans un fichier
- *  "use server", qui ne peut exporter que de l async) pour etre partage par
- *  la page Abonnes et par les campagnes.
- *  Regle de surete : on ne vise JAMAIS un desabonne, un consentement retire
- *  ni une adresse en rebond. */
+/** Le filtre Prisma des destinataires. Règle de sûreté, même pour un choix à
+ *  la main : jamais un désabonné, un consentement retiré ni une adresse en
+ *  rebond — quelqu'un a pu se désabonner depuis qu'on l'a coché. */
 export function whereDuSegment(tenantId: string, s: Segment) {
-  // Regles de surete communes, appliquees dans TOUS les cas — y compris sur un
-  // choix manuel. Quelqu un qui s est desabonne ne doit pas pouvoir etre
-  // reselectionne a la main : ce serait une infraction, et c est l erreur la
-  // plus facile a commettre.
-  const surete = {
-    tenantId,
-    deletedAt: null,
-    active: true,
-    unsubscribedAt: null,
-    bouncedAt: null,
+  return {
+    tenantId, deletedAt: null, active: true, unsubscribedAt: null, bouncedAt: null,
     consent: { not: "RETIRE" },
+    id: { in: s.contactIds ?? [] },
   };
-
-  if (s.contactIds?.length) {
-    return { ...surete, id: { in: s.contactIds } };
-  }
-
-  const serviceActif = {
-    deletedAt: null,
-    status: "ACTIF" as const,
-    ...(s.division ? { product: { division: s.division } } : {}),
-    ...(s.groupeProduit ? { product: { group: s.groupeProduit } } : {}),
-    ...(s.produitContient
-      ? { product: { name: { contains: s.produitContient } } }
-      : {}),
-  };
-  const filtreClient =
-    s.division || s.groupeProduit || s.produitContient
-      ? { services: { some: serviceActif } }
-      : {};
-
-  // Un contact sans fiche client (abonne du site web) ne peut satisfaire aucun
-  // critere de produit : on ne l inclut que si c est demande explicitement.
-  const critereClient = Object.keys(filtreClient).length
-    ? s.inclureSansClient
-      ? { OR: [{ client: filtreClient }, { clientId: null }] }
-      : { client: filtreClient }
-    : {};
-
-  return { ...surete, ...critereClient };
 }
 
 /** Etats d une campagne, dans l ordre du cycle de vie. */
 export const STATUT_CAMPAGNE: Record<string, string> = {
   BROUILLON: "Brouillon",
-  PRETE: "Prete a envoyer",
+  PRETE: "Prête à envoyer",
   EN_COURS: "Envoi en cours",
-  ENVOYEE: "Envoyee",
-  ANNULEE: "Annulee",
+  ENVOYEE: "Envoyée",
+  ANNULEE: "Annulée",
 };
 
 // ── Suivi d'envoi ────────────────────────────────────────────────────────
@@ -110,6 +75,7 @@ export const STATUT_CAMPAGNE: Record<string, string> = {
 /** Statuts d'un destinataire, et ce qu'ils veulent dire. */
 export const STATUT_ENVOI: Record<string, string> = {
   EN_ATTENTE: "En attente",
+  EN_ENVOI: "En envoi",
   ENVOYE: "Envoyé",
   ECHEC: "Échec",
   IGNORE: "Ignoré",

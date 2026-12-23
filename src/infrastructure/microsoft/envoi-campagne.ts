@@ -30,7 +30,12 @@ function dormir(ms: number) {
 }
 
 function baseUrl(): string {
-  return (process.env.APP_URL ?? "https://erp.god-info.com").replace(/\/+$/, "");
+  // Toujours l'adresse avec « www » : sans, le serveur répond par une
+  // redirection, et le désabonnement « un clic » de Gmail et d'Outlook (un
+  // POST) ne la suit pas — la personne croirait s'être désabonnée.
+  return (process.env.APP_URL ?? "https://www.erp.god-info.com")
+    .replace("://erp.god-info.com", "://www.erp.god-info.com")
+    .replace(/\/+$/, "");
 }
 
 export type ResultatPassage = {
@@ -100,6 +105,16 @@ export async function traiterFile(opts?: {
 
     const exp = construireExpediteur(reglages, cfg.sender);
 
+    // Un passage tué en plein envoi laisse sa ligne réservée. Impossible de
+    // savoir si le courriel est parti : on le signale, on ne le renvoie pas.
+    const perdus = await prisma.mailingDelivery.updateMany({
+      where: { campaignId: c.id, status: "EN_ENVOI", sentAt: { lt: new Date(Date.now() - 10 * 60_000) } },
+      data: { status: "ECHEC", error: "Envoi interrompu : impossible de savoir si ce courriel est parti." },
+    });
+    if (perdus.count) {
+      await prisma.mailingCampaign.update({ where: { id: c.id }, data: { failCount: { increment: perdus.count } } });
+    }
+
     const aFaire = await prisma.mailingDelivery.findMany({
       where: { campaignId: c.id, status: "EN_ATTENTE" },
       orderBy: { createdAt: "asc" },
@@ -116,6 +131,15 @@ export async function traiterFile(opts?: {
     });
 
     for (const d of aFaire) {
+      // On RÉSERVE la ligne avant d'envoyer. Deux passages peuvent se
+      // chevaucher (le premier lot au clic + le cron de la minute) : un seul
+      // obtient la ligne, donc personne ne reçoit deux fois. Échoue aussi dès
+      // que la campagne n'est plus en cours : « Arrêter » arrête vraiment.
+      const { count: reserve } = await prisma.mailingDelivery.updateMany({
+        where: { id: d.id, status: "EN_ATTENTE", campaign: { status: "EN_COURS" } },
+        data: { status: "EN_ENVOI", sentAt: new Date() },
+      });
+      if (!reserve) continue;
       restant--;
       const ct = d.contact;
 
@@ -135,6 +159,7 @@ export async function traiterFile(opts?: {
           where: { id: d.id },
           data: {
             status: "IGNORE",
+            sentAt: null,
             error: "Contact désabonné, inactif ou en rebond au moment de l'envoi",
           },
         });
@@ -150,6 +175,7 @@ export async function traiterFile(opts?: {
         expediteur: exp,
         lienDesabo: liens.page,
         lienDesaboUnClic: liens.unClic,
+        pixel: `${baseUrl()}/api/diffusion/ouverture/${d.id}.gif`,
       });
 
       try {
@@ -172,6 +198,7 @@ export async function traiterFile(opts?: {
         // 429 / 503 : Microsoft demande de ralentir. Ce n'est PAS un échec du
         // destinataire — on laisse la ligne en attente et on rend la main.
         if (statut === 429 || statut === 503) {
+          await prisma.mailingDelivery.update({ where: { id: d.id }, data: { status: "EN_ATTENTE", sentAt: null } });
           res.ralenti = true;
           return res;
         }
@@ -179,7 +206,7 @@ export async function traiterFile(opts?: {
         await prisma.$transaction([
           prisma.mailingDelivery.update({
             where: { id: d.id },
-            data: { status: "ECHEC", error: msg.slice(0, 1000) },
+            data: { status: "ECHEC", sentAt: null, error: msg.slice(0, 1000) },
           }),
           prisma.mailingCampaign.update({
             where: { id: c.id },
@@ -194,11 +221,11 @@ export async function traiterFile(opts?: {
 
     // Campagne terminée ? (plus aucune ligne en attente)
     const reste = await prisma.mailingDelivery.count({
-      where: { campaignId: c.id, status: "EN_ATTENTE" },
+      where: { campaignId: c.id, status: { in: ["EN_ATTENTE", "EN_ENVOI"] } },
     });
     if (reste === 0) {
-      await prisma.mailingCampaign.update({
-        where: { id: c.id },
+      await prisma.mailingCampaign.updateMany({
+        where: { id: c.id, status: "EN_COURS" },
         data: { status: "ENVOYEE", finishedAt: new Date() },
       });
     }
@@ -246,6 +273,29 @@ export async function envoyerEssai(
       sujet: `[ESSAI] ${c.subject}`,
       corps: c.bodyHtml,
       expediteur: exp,
+      lienDesabo: liens.page,
+      lienDesaboUnClic: liens.unClic,
+    }),
+    cfg,
+  );
+}
+
+/** Une personne désabonnée a rempli le formulaire du site : on lui envoie son
+ *  lien, et c'est elle qui confirme. */
+export async function envoyerLienRetour(tenantId: string, destinataire: string, jeton: string): Promise<void> {
+  const tenant = await prisma.tenant.findUnique({ where: { id: tenantId }, select: { settings: true } });
+  const cfg = lireConfigGraph();
+  const exp = construireExpediteur(lireReglages(tenant?.settings), cfg.sender);
+  const liens = liensDesabo(baseUrl(), jeton);
+  await envoyerMime(
+    construireMime({
+      destinataire,
+      sujet: `Confirmez votre inscription à l'infolettre ${exp.nom}`,
+      corps:
+        `<p>Bonjour,</p><p>Quelqu'un a demandé d'inscrire cette adresse à notre infolettre. ` +
+        `Comme vous vous étiez désabonné, nous attendons votre confirmation :</p>` +
+        `<p><a href="${liens.page}">Me réabonner</a></p><p>Ce n'était pas vous ? Ignorez ce message, rien ne changera.</p>`,
+      expediteur: { ...exp, raisonEnvoi: "Vous recevez ce message parce que votre adresse a été inscrite sur notre site web." },
       lienDesabo: liens.page,
       lienDesaboUnClic: liens.unClic,
     }),

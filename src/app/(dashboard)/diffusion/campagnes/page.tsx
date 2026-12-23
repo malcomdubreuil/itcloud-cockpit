@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { Megaphone } from "lucide-react";
 import { auth } from "@/auth";
 import { prisma } from "@/infrastructure/db/prisma";
+import { contactsChoisissables } from "@/infrastructure/db/diffusion";
 import { CampagneForm } from "@/components/campagne-form";
 import { DiffusionTabs } from "@/components/diffusion-tabs";
 import { decrireSegment, dureeLisible, STATUT_CAMPAGNE, type Segment } from "@/lib/diffusion";
@@ -17,7 +18,7 @@ export default async function CampagnesPage() {
   if (!session?.user) redirect("/login");
   const tenantId = session.user.tenantId;
 
-  const [campagnes, groupesRaw, contactsRaw] = await Promise.all([
+  const [campagnes, { contacts, categories }, ouverts] = await Promise.all([
     prisma.mailingCampaign.findMany({
       where: { tenantId },
       orderBy: { createdAt: "desc" },
@@ -28,55 +29,27 @@ export default async function CampagnesPage() {
         _count: { select: { deliveries: true } },
       },
     }),
-    prisma.product.findMany({
-      where: { tenantId, deletedAt: null },
-      select: { group: true },
-      distinct: ["group"],
-      orderBy: { group: "asc" },
-    }),
-    // Abonnes JOIGNABLES uniquement : un desabonne ne doit meme pas etre
-    // proposable a la selection manuelle.
-    prisma.mailingContact.findMany({
-      where: {
-        tenantId,
-        deletedAt: null,
-        active: true,
-        unsubscribedAt: null,
-        bouncedAt: null,
-        consent: { not: "RETIRE" },
-      },
-      orderBy: [{ email: "asc" }],
-      select: {
-        id: true,
-        email: true,
-        name: true,
-        client: { select: { companyName: true } },
-      },
+    contactsChoisissables(tenantId),
+    prisma.mailingDelivery.groupBy({
+      by: ["campaignId"],
+      where: { tenantId, openCount: { gt: 0 } },
+      _count: { _all: true },
     }),
   ]);
-
-  const groupes = groupesRaw.map((g) => g.group).filter(Boolean) as string[];
-  const contacts = contactsRaw.map((c) => ({
-    id: c.id,
-    email: c.email,
-    name: c.name,
-    client: c.client?.companyName ?? null,
-  }));
-
+  const nbOuverts = new Map(ouverts.map((o) => [o.campaignId, o._count._all]));
 
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-semibold">Campagnes</h1>
         <p className="text-sm text-muted-foreground">
-          Préparez un envoi, vérifiez à qui il ira, puis déclenchez-le. Rien ne
-          part tant que l&apos;envoi n&apos;est pas branché à Microsoft 365.
+          Écris ton courriel, coche à qui il va, puis envoie. Rien ne part sans ta confirmation.
         </p>
       </div>
 
       <DiffusionTabs actif="campagnes" />
 
-      <CampagneForm groupes={groupes} contacts={contacts} />
+      <CampagneForm categories={categories} contacts={contacts} />
 
       {campagnes.length === 0 ? (
         <Card>
@@ -105,10 +78,11 @@ export default async function CampagnesPage() {
                 <Badge variant={c.status === "ENVOYEE" ? "secondary" : "outline"}>
                   {STATUT_CAMPAGNE[c.status] ?? c.status}
                 </Badge>
-                <span className="w-40 text-right text-xs tabular-nums text-muted-foreground">
+                <span className="w-52 text-right text-xs tabular-nums text-muted-foreground">
                   {c._count.deliveries > 0
                     ? `${c.sentCount}/${c._count.deliveries} envoyés`
-                    : "aucun destinataire figé"}
+                    : "pas encore envoyée"}
+                  {c.sentCount > 0 && ` · ${nbOuverts.get(c.id) ?? 0} ouvert${(nbOuverts.get(c.id) ?? 0) > 1 ? "s" : ""}`}
                   {c.failCount > 0 ? ` · ${c.failCount} échec(s)` : ""}
                 </span>
                 <span className="w-32 text-right text-xs tabular-nums text-muted-foreground">

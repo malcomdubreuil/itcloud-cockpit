@@ -1,10 +1,11 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { CheckCircle2, Link2, Plug, TriangleAlert } from "lucide-react";
+import { CheckCircle2, DatabaseBackup, Link2, Plug, TriangleAlert, Users } from "lucide-react";
 import { auth } from "@/auth";
 import { env } from "@/lib/env";
 import { prisma } from "@/infrastructure/db/prisma";
+import { etatSauvegardes } from "@/infrastructure/db/sauvegardes";
 import {
   getConnections,
   LIBELLE_COMPAGNIE,
@@ -57,6 +58,9 @@ export default async function ParametresPage({ searchParams }: Props) {
     etat("ancienne", conns.ancienne),
   ]);
 
+  const sauvegardes = await etatSauvegardes();
+  const jour = (d: Date) => d.toLocaleString("fr-CA", { dateStyle: "long", timeStyle: "short", timeZone: "America/Toronto" });
+
   return (
     <div className="max-w-2xl space-y-6">
       <div>
@@ -78,6 +82,51 @@ export default async function ParametresPage({ searchParams }: Props) {
           {flash.text}
         </div>
       )}
+
+      <Card>
+        <CardHeader>
+          <div className="flex items-center gap-2">
+            <Users className="h-5 w-5" />
+            <CardTitle>Utilisateurs</CardTitle>
+          </div>
+          <CardDescription>
+            Ajouter une personne, changer ton mot de passe, donner un nouveau lien si un téléphone est perdu.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <Link href="/parametres/utilisateurs" className={buttonVariants({ variant: "outline" })}>
+            Gérer les comptes
+          </Link>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <div className="flex items-center gap-2">
+            <DatabaseBackup className="h-5 w-5" />
+            <CardTitle>Sauvegardes</CardTitle>
+          </div>
+          <CardDescription>
+            Copie complète de la base de données chaque nuit, gardée un mois.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="text-sm">
+          {!sauvegardes ? (
+            <p className="flex items-center gap-2 text-destructive"><TriangleAlert className="h-4 w-4" /> Aucune sauvegarde trouvée.</p>
+          ) : (
+            <>
+              <p className={sauvegardes.enRetard ? "flex items-center gap-2 font-medium text-destructive" : "flex items-center gap-2"}>
+                {sauvegardes.enRetard ? <TriangleAlert className="h-4 w-4" /> : <CheckCircle2 className="h-4 w-4 text-emerald-600" />}
+                Dernière : {jour(sauvegardes.derniere)} ({sauvegardes.mo.toFixed(1).replace(".", ",")} Mo)
+                {sauvegardes.enRetard && " — la sauvegarde de nuit ne se fait plus"}
+              </p>
+              <p className="text-muted-foreground">
+                {sauvegardes.nombre} copie{sauvegardes.nombre > 1 ? "s" : ""} gardée{sauvegardes.nombre > 1 ? "s" : ""}, la plus ancienne du {jour(sauvegardes.plusAncienne)}.
+              </p>
+            </>
+          )}
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader>

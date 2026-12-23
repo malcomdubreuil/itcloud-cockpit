@@ -51,6 +51,17 @@ model User {
   mfaEnabled    Boolean   @default(false)
   mfaSecretEnc  String? // TOTP chiffré AES-256-GCM
   mfaKeyVersion Int? // version de clé du chiffrement du secret
+  // Dernière fenêtre de 30 s acceptée : un code ne sert qu'une fois.
+  mfaLastStep   Int?
+  // Secret montré en code QR, pas encore confirmé par un premier code.
+  mfaPendingEnc String?
+  // Lien d'activation (choisir son mot de passe + brancher l'application
+  // d'authentification). Seule l'empreinte SHA-256 du jeton est gardée.
+  setupTokenHash String?   @unique
+  setupExpiresAt DateTime?
+  // Les sessions durent longtemps : +1 ici les coupe toutes, sur tous les
+  // appareils (compte désactivé, mot de passe changé, « déconnecter partout »).
+  sessionVersion Int       @default(0)
   lastLoginAt   DateTime?
   deletedAt     DateTime?
 
@@ -61,12 +72,27 @@ model User {
   stickyNotes StickyNote[]
   comments    Comment[]
   documents   Document[]
+  recoveryCodes RecoveryCode[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@index([tenantId])
   @@index([roleId])
+}
+
+// Codes de secours du MFA (téléphone perdu) : chacun sert une seule fois.
+model RecoveryCode {
+  id     String    @id @default(uuid())
+  userId String
+  hash   String // SHA-256 du code
+  usedAt DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@index([userId, hash])
 }
 
 model Role {
@@ -831,9 +857,18 @@ model MailingDelivery {
   contactId  String
 
   email  String // figé à l'envoi : l'adresse peut changer après
-  status String    @default("EN_ATTENTE") // EN_ATTENTE | ENVOYE | ECHEC | IGNORE
+  // EN_ATTENTE | EN_ENVOI (réservé par un passage de la file) | ENVOYE | ECHEC | IGNORE
+  status String    @default("EN_ATTENTE")
   error  String?   @db.Text
   sentAt DateTime?
+
+  // Suivi : ouvertures (image invisible), réponse reçue, désabonnement fait
+  // depuis CE courriel.
+  openCount      Int       @default(0)
+  firstOpenAt    DateTime?
+  lastOpenAt     DateTime?
+  repliedAt      DateTime?
+  unsubscribedAt DateTime?
 
   campaign MailingCampaign @relation(fields: [campaignId], references: [id])
   contact  MailingContact  @relation(fields: [contactId], references: [id])

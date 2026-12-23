@@ -6,6 +6,7 @@ declare module "next-auth" {
     roleId: string;
     roleName: string;
     permissions: string[];
+    sessionVersion: number;
   }
 
   interface Session {
@@ -21,6 +22,8 @@ declare module "next-auth" {
 
 declare module "next-auth/jwt" {
   interface JWT {
+    /** Absent des sessions ouvertes avant le 2026-12-23 : vaut 0. */
+    sessionVersion?: number;
     userId: string;
     tenantId: string;
     roleId: string;

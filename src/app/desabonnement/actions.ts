@@ -33,6 +33,16 @@ export async function seDesabonner(token: string): Promise<ResultatDesabonnement
     where: { id: contact.id },
     data: { unsubscribedAt: new Date(), consent: "RETIRE" },
   });
+  // Pour les statistiques : le désabonnement est attribué au dernier courriel
+  // de la liste que cette personne a reçu.
+  const dernier = await prisma.mailingDelivery.findFirst({
+    where: { contactId: contact.id, status: "ENVOYE" },
+    orderBy: { sentAt: "desc" },
+    select: { id: true },
+  });
+  if (dernier) {
+    await prisma.mailingDelivery.update({ where: { id: dernier.id }, data: { unsubscribedAt: new Date() } });
+  }
 
   return { ok: true, email: contact.email, dejaFait: false };
 }

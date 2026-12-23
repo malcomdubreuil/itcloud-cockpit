@@ -4,9 +4,10 @@ import { useState, useTransition } from "react";
 import { Loader2, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { lire } from "@/lib/tenter";
 import { creerCampagne } from "@/app/(dashboard)/diffusion/campagnes/actions";
-import { ChampsDestinataires } from "@/components/champs-destinataires";
-import type { ContactChoisissable } from "@/components/choix-destinataires";
+import { ChoixDestinataires } from "@/components/choix-destinataires";
+import type { CategorieDiffusion, ContactChoisissable } from "@/lib/diffusion";
 import { cn } from "@/lib/utils";
 
 // Création d'une campagne. Le segment se choisit ici et reste modifiable tant
@@ -16,10 +17,10 @@ const champ =
   "h-9 w-full rounded-md border border-input bg-transparent px-2 text-sm focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none";
 
 export function CampagneForm({
-  groupes,
+  categories,
   contacts,
 }: {
-  groupes: string[];
+  categories: CategorieDiffusion[];
   contacts: ContactChoisissable[];
 }) {
   const [ouvert, setOuvert] = useState(false);
@@ -38,7 +39,7 @@ export function CampagneForm({
       action={(fd) =>
         start(async () => {
           try {
-            await creerCampagne(fd);
+            lire(await creerCampagne(fd));
           } catch (e) {
             // redirect() lève une exception de contrôle : on ne la signale pas.
             const msg = e instanceof Error ? e.message : "Échec";
@@ -85,7 +86,7 @@ export function CampagneForm({
         />
       </label>
 
-      <ChampsDestinataires groupes={groupes} contacts={contacts} desactive={pending} />
+      <ChoixDestinataires categories={categories} contacts={contacts} desactive={pending} />
 
       <div className="flex gap-2">
         <Button type="submit" size="sm" disabled={pending}>

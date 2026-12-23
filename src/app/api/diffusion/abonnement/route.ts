@@ -2,6 +2,9 @@ import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { prisma } from "@/infrastructure/db/prisma";
+import { audit } from "@/infrastructure/db/audit";
+import { envoyerLienRetour } from "@/infrastructure/microsoft/envoi-campagne";
+import { graphEstConfigure } from "@/infrastructure/microsoft/graph";
 import { emailValide } from "@/lib/diffusion";
 
 // Abonnement PUBLIC — destiné au formulaire « Abonnez-vous » du site web.
@@ -14,8 +17,9 @@ import { emailValide } from "@/lib/diffusion";
 // Deux précautions notables :
 //  - on ne révèle jamais si une adresse est déjà dans la liste (ça permettrait
 //    de tester l'appartenance de n'importe qui) : la réponse est la même ;
-//  - une adresse désabonnée n'est PAS réabonnée en douce par un formulaire ;
-//    il faut un geste explicite via le lien de désabonnement.
+//  - une adresse désabonnée n'est PAS réabonnée par le formulaire : n'importe
+//    qui peut y taper l'adresse d'un autre. On lui envoie un courriel avec un
+//    lien, et c'est elle qui confirme.
 
 const REPONSE_OK = {
   ok: true,
@@ -48,26 +52,48 @@ function ipDe(req: NextRequest): string | null {
   return req.headers.get("x-real-ip");
 }
 
+/** Une fois par jour au plus, pour qu'on ne puisse pas inonder quelqu'un en
+ *  tapant son adresse en boucle. */
+async function proposerRetour(tid: string, contactId: string, email: string, jeton: string) {
+  const action = "mailing.resubscribe_link";
+  const deja = await prisma.auditLog.count({
+    where: { tenantId: tid, action, entityId: contactId, createdAt: { gte: new Date(Date.now() - 86_400_000) } },
+  });
+  if (deja || !graphEstConfigure()) return;
+  await audit({ tenantId: tid, action, entityType: "MailingContact", entityId: contactId });
+  try {
+    await envoyerLienRetour(tid, email, jeton);
+  } catch (e) {
+    console.error("[diffusion/abonnement] lien de retour", e instanceof Error ? e.message : e);
+  }
+}
+
 export async function POST(req: NextRequest) {
   let email = "";
   let name: string | null = null;
+  let piege = "";
 
   try {
     const ct = req.headers.get("content-type") ?? "";
     if (ct.includes("application/json")) {
-      const body = (await req.json()) as { email?: string; name?: string };
+      const body = (await req.json()) as { email?: string; name?: string; site?: string };
+      piege = String(body.site ?? "");
       email = String(body.email ?? "");
       name = body.name ? String(body.name).slice(0, 191) : null;
     } else {
       // Formulaire HTML classique (site web sans JavaScript)
       const form = await req.formData();
       email = String(form.get("email") ?? "");
+      piege = String(form.get("site") ?? "");
       const n = form.get("name");
       name = n ? String(n).slice(0, 191) : null;
     }
   } catch {
     return repondre({ ok: false, message: "Requête invalide." }, 400);
   }
+
+  // Champ caché du formulaire : seul un robot le remplit.
+  if (piege) return repondre(REPONSE_OK);
 
   email = email.trim().toLowerCase();
   if (!emailValide(email)) {
@@ -81,17 +107,25 @@ export async function POST(req: NextRequest) {
 
   const existant = await prisma.mailingContact.findFirst({
     where: { tenantId: tid, email },
-    select: { id: true, unsubscribedAt: true, deletedAt: true },
+    select: { id: true, name: true, unsubscribedAt: true, unsubToken: true },
   });
+  // S'inscrire soi-même vaut mieux que le consentement tacite d'un client, et
+  // remet dans la liste une adresse qu'on en avait retirée.
+  const consentement = {
+    consent: "EXPRES", consentSource: "site web", consentAt: new Date(), consentIp: ipDe(req),
+  };
 
+  if (existant?.unsubscribedAt) {
+    // Reste désabonné ; mais la fiche doit exister pour que son lien marche.
+    await prisma.mailingContact.update({ where: { id: existant.id }, data: { deletedAt: null, active: true } });
+    await proposerRetour(tid, existant.id, email, existant.unsubToken);
+    return repondre(REPONSE_OK);
+  }
   if (existant) {
-    // Déjà connu : on ne réabonne pas un désabonné, on ne dit rien de plus.
-    if (!existant.unsubscribedAt && !existant.deletedAt) {
-      await prisma.mailingContact.update({
-        where: { id: existant.id },
-        data: { name: name ?? undefined },
-      });
-    }
+    await prisma.mailingContact.update({
+      where: { id: existant.id },
+      data: { ...consentement, name: existant.name ?? name, deletedAt: null, active: true, bouncedAt: null },
+    });
     return repondre(REPONSE_OK);
   }
 
@@ -101,10 +135,7 @@ export async function POST(req: NextRequest) {
       email,
       name,
       // Preuve du consentement exprès — c'est elle qui protège en cas de plainte.
-      consent: "EXPRES",
-      consentSource: "site web",
-      consentAt: new Date(),
-      consentIp: ipDe(req),
+      ...consentement,
       unsubToken: randomBytes(24).toString("base64url"),
     },
   });

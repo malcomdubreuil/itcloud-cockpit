@@ -95,6 +95,7 @@ export function envelopperHtml(
   corpsHtml: string,
   exp: Expediteur,
   lienDesabo: string,
+  pixel?: string,
 ): string {
   const raison =
     exp.raisonEnvoi ??
@@ -115,6 +116,12 @@ ${corpsHtml}
 <p style="margin:12px 0 6px 0;">${echapper(raison)}</p>
 <p style="margin:0 0 6px 0;">${echapper(exp.nom)} — ${echapper(exp.adressePostale)}</p>
 <p style="margin:0;"><a href="${echapper(lienDesabo)}" style="color:#6b7280;">Se désabonner de la liste de diffusion</a></p>
+${
+  // Loi 25 : on dit qu'on mesure l'ouverture, on ne le cache pas.
+  pixel
+    ? `<p style="margin:6px 0 0 0;color:#9aa1ac;">Ce courriel nous indique s’il a été ouvert.</p><img src="${echapper(pixel)}" width="1" height="1" alt="" style="border:0;width:1px;height:1px;">`
+    : ""
+}
 </td></tr>
 </table>
 </td></tr>
@@ -153,6 +160,8 @@ export type OptionsMessage = {
   /** Endpoint POST « un clic » RFC 8058, déclenché par le bouton natif du
    *  client de messagerie. */
   lienDesaboUnClic: string;
+  /** Image invisible qui compte les ouvertures (absente des essais). */
+  pixel?: string;
 };
 
 /** Construit le MIME à envoyer à Graph.
@@ -165,7 +174,7 @@ export type OptionsMessage = {
  *  les factures). */
 export function construireMime(o: OptionsMessage): string {
   const exp = o.expediteur;
-  const html = envelopperHtml(corpsVersHtml(o.corps), exp, o.lienDesabo);
+  const html = envelopperHtml(corpsVersHtml(o.corps), exp, o.lienDesabo, o.pixel);
   const texte = envelopperTexte(
     htmlVersTexte(corpsVersHtml(o.corps)),
     exp,

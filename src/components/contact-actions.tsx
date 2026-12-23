@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import { BellOff, BellRing, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { lire } from "@/lib/tenter";
 import { basculerAbonnement, supprimerContact } from "@/app/(dashboard)/diffusion/actions";
 
 // Actions sur un abonné : le retirer de la liste (désabonnement manuel),
@@ -33,7 +34,7 @@ export function ContactActions({
         onClick={() =>
           start(async () => {
             try {
-              await basculerAbonnement(contactId, !abonne);
+              lire(await basculerAbonnement(contactId, !abonne));
               toast.success(abonne ? `${email} désabonné.` : `${email} réabonné.`);
             } catch (e) {
               toast.error(e instanceof Error ? e.message : "Échec");
@@ -53,7 +54,7 @@ export function ContactActions({
             onClick={() =>
               start(async () => {
                 try {
-                  await supprimerContact(contactId);
+                  lire(await supprimerContact(contactId));
                   toast.success("Contact supprimé.");
                 } catch {
                   toast.error("Impossible de supprimer");

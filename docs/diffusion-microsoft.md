@@ -131,7 +131,7 @@ minutes, bien plus qu'une requête web. L'envoi se fait donc par petits lots,
 déclenchés chaque minute :
 
 ```
-* * * * * curl -s -m 110 -H "Authorization: Bearer $CRON_SECRET" https://erp.god-info.com/api/cron/diffusion > /dev/null
+* * * * * curl -s -m 110 -H "Authorization: Bearer $CRON_SECRET" https://www.erp.god-info.com/api/cron/diffusion > /dev/null
 ```
 
 Remplacer `$CRON_SECRET` par la valeur du `.env`. Quand aucune campagne n'est
@@ -175,3 +175,12 @@ transaction**. Passé ce délai, il faut un consentement exprès.
 Les amendes prévues vont jusqu'à 1 M$ pour une personne et 10 M$ pour une
 entreprise : la liste des abonnés ne se gonfle pas d'adresses achetées ou
 récoltées.
+
+## Savoir qui a répondu (facultatif)
+
+Les ouvertures et les désabonnements se comptent sans rien activer. Pour les
+**réponses**, l'ERP doit voir la boîte d'envoi : `API permissions` → Microsoft
+Graph → **Application permissions** → `Mail.ReadBasic.All`, puis **Grant admin
+consent**. Cette permission donne l'expéditeur, le sujet et la date, jamais le
+contenu. La règle Exchange de l'étape 2 doit la limiter à la même boîte : le
+vérifier après l'activation en essayant de lire une autre boîte (403 attendu).

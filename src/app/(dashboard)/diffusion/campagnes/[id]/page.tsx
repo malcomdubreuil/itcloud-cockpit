@@ -2,13 +2,16 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
+import type { Prisma } from "@prisma/client";
 import { auth } from "@/auth";
 import { prisma } from "@/infrastructure/db/prisma";
 import { CampagneActions } from "@/components/campagne-actions";
-import { ChampsDestinataires } from "@/components/champs-destinataires";
+import { CampagneEdition } from "@/components/campagne-edition";
 import { EtatEnvoi } from "@/components/etat-envoi";
 import { graphEstConfigure, lireConfigGraph } from "@/infrastructure/microsoft/graph";
-import { modifierCampagne } from "../actions";
+import { reponsesActives } from "@/infrastructure/microsoft/reponses";
+import { contactsChoisissables } from "@/infrastructure/db/diffusion";
+import { corpsVersHtml, htmlVersTexte } from "@/lib/courriel";
 import {
   calculerAvancement,
   decrireSegment,
@@ -24,10 +27,10 @@ import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = { title: "Campagne" };
 
-const champ =
-  "h-9 w-full rounded-md border border-input bg-transparent px-2 text-sm focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none";
-
 const PAR_PAGE = 100;
+
+const quand = (d: Date) =>
+  d.toLocaleString("fr-CA", { dateStyle: "short", timeStyle: "short", timeZone: "America/Toronto" });
 
 export default async function CampagnePage({
   params,
@@ -48,78 +51,50 @@ export default async function CampagnePage({
     select: {
       id: true, name: true, subject: true, bodyHtml: true, segment: true,
       status: true, sentCount: true, failCount: true, createdAt: true,
-      startedAt: true, finishedAt: true,
+      startedAt: true, finishedAt: true, updatedAt: true,
     },
   });
   if (!c) notFound();
 
-  const [groupesRaw, parStatut, totalFiltre, apercu, contactsRaw] = await Promise.all([
-    prisma.product.findMany({
-      where: { tenantId, deletedAt: null },
-      select: { group: true },
-      distinct: ["group"],
-      orderBy: { group: "asc" },
-    }),
-    // Un seul passage pour tous les compteurs plutot que quatre requetes :
-    // ils doivent de toute facon etre coherents entre eux.
-    prisma.mailingDelivery.groupBy({
-      by: ["status"],
-      where: { campaignId: c.id },
-      _count: { _all: true },
-    }),
-    prisma.mailingDelivery.count({
-      where: {
-        campaignId: c.id,
-        ...(statut !== "tous" ? { status: statut } : {}),
-      },
-    }),
+  // Les filtres de la liste : l'état d'envoi, ou ce que la personne a fait.
+  const FILTRES: Record<string, Prisma.MailingDeliveryWhereInput> = {
+    tous: {},
+    ENVOYE: { status: "ENVOYE" }, EN_ATTENTE: { status: { in: ["EN_ATTENTE", "EN_ENVOI"] } },
+    ECHEC: { status: "ECHEC" }, IGNORE: { status: "IGNORE" },
+    ouvert: { openCount: { gt: 0 } },
+    "pas-ouvert": { status: "ENVOYE", openCount: 0 },
+    repondu: { repliedAt: { not: null } },
+    desabonne: { unsubscribedAt: { not: null } },
+  };
+  const filtre = { campaignId: c.id, ...(FILTRES[statut] ?? {}) };
+  const nb = (f: string) => prisma.mailingDelivery.count({ where: { campaignId: c.id, ...FILTRES[f] } });
+  const partie = c.status === "ENVOYEE" || c.status === "EN_COURS";
+
+  const [parStatut, totalFiltre, apercu, ouverts, repondus, desabonnes, reponsesOk, choix] = await Promise.all([
+    prisma.mailingDelivery.groupBy({ by: ["status"], where: { campaignId: c.id }, _count: { _all: true } }),
+    prisma.mailingDelivery.count({ where: filtre }),
     prisma.mailingDelivery.findMany({
-      where: {
-        campaignId: c.id,
-        ...(statut !== "tous" ? { status: statut } : {}),
-      },
-      // Les plus recemment traites en tete : pendant un envoi, c'est ce qui
-      // vient de partir qu'on veut voir defiler.
-      orderBy: [{ sentAt: "desc" }, { email: "asc" }],
+      where: filtre,
+      orderBy: statut === "ouvert" ? [{ lastOpenAt: "desc" }] : [{ sentAt: "desc" }, { email: "asc" }],
       skip: (page - 1) * PAR_PAGE,
       take: PAR_PAGE,
-      select: { id: true, email: true, status: true, sentAt: true, error: true },
-    }),
-    // Abonnes JOIGNABLES uniquement : un desabonne ne doit meme pas etre
-    // proposable a la selection manuelle.
-    prisma.mailingContact.findMany({
-      where: {
-        tenantId,
-        deletedAt: null,
-        active: true,
-        unsubscribedAt: null,
-        bouncedAt: null,
-        consent: { not: "RETIRE" },
-      },
-      orderBy: [{ email: "asc" }],
       select: {
-        id: true,
-        email: true,
-        name: true,
-        client: { select: { companyName: true } },
+        id: true, email: true, status: true, sentAt: true, error: true,
+        openCount: true, lastOpenAt: true, repliedAt: true, unsubscribedAt: true,
+        contact: { select: { name: true, client: { select: { companyName: true } } } },
       },
     }),
+    nb("ouvert"), nb("repondu"), nb("desabonne"),
+    reponsesActives(),
+    partie ? null : contactsChoisissables(tenantId),
   ]);
-
-  const groupes = groupesRaw.map((g) => g.group).filter(Boolean) as string[];
-  const contacts = contactsRaw.map((c) => ({
-    id: c.id,
-    email: c.email,
-    name: c.name,
-    client: c.client?.companyName ?? null,
-  }));
 
   const compte = (s: string) =>
     parStatut.find((x) => x.status === s)?._count._all ?? 0;
   const envoyes = compte("ENVOYE");
   const echecs = compte("ECHEC");
   const ignores = compte("IGNORE");
-  const enAttente = compte("EN_ATTENTE");
+  const enAttente = compte("EN_ATTENTE") + compte("EN_ENVOI");
   const deliveries = envoyes + echecs + ignores + enAttente;
 
   const avancement = calculerAvancement({
@@ -134,7 +109,6 @@ export default async function CampagnePage({
   };
 
   const seg = (c.segment ?? {}) as Segment;
-  const fige = c.status !== "BROUILLON";
 
   return (
     <div className="space-y-6">
@@ -156,17 +130,17 @@ export default async function CampagnePage({
         </p>
       </div>
 
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         {[
-          { label: "Destinataires", value: String(deliveries), sub: "liste figée" },
-          { label: "Reçus", value: String(envoyes), sub: "acceptés par Microsoft" },
-          { label: "À venir", value: String(enAttente), sub: enAttente > 0 && avancement.minutesRestantes ? `~${dureeLisible(avancement.minutesRestantes)}` : "—" },
-          { label: "Échecs", value: String(echecs), sub: echecs > 0 ? "voir la liste" : "—" },
           {
-            label: "Ignorés",
-            value: String(ignores),
-            sub: ignores > 0 ? "désabonnés entre-temps" : "—",
+            label: "Envoyés", value: `${envoyes}`,
+            sub: enAttente > 0
+              ? `${enAttente} à venir`
+              : [echecs && `${echecs} échec${echecs > 1 ? "s" : ""}`, ignores && `${ignores} ignoré${ignores > 1 ? "s" : ""}`].filter(Boolean).join(" · ") || "—",
           },
+          { label: "Ont ouvert", value: String(ouverts), sub: envoyes ? `${Math.round((ouverts / envoyes) * 100)} % des envoyés` : "—" },
+          { label: "Ont répondu", value: reponsesOk ? String(repondus) : "—", sub: reponsesOk ? "vérifié aux 10 minutes" : "à activer dans Paramètres" },
+          { label: "Se sont désabonnés", value: String(desabonnes), sub: envoyes ? `${envoyes - desabonnes} restent abonnés` : "—" },
         ].map(({ label, value, sub }) => (
           <Card key={label}>
             <CardHeader className="pb-2">
@@ -187,7 +161,7 @@ export default async function CampagnePage({
             <>
               Envoi lancé le{" "}
               <strong>
-                {c.startedAt.toLocaleString("fr-CA", { dateStyle: "long", timeStyle: "short" })}
+                {c.startedAt.toLocaleString("fr-CA", { dateStyle: "long", timeStyle: "short", timeZone: "America/Toronto" })}
               </strong>
             </>
           )}
@@ -195,7 +169,7 @@ export default async function CampagnePage({
             <>
               , terminé le{" "}
               <strong>
-                {c.finishedAt.toLocaleString("fr-CA", { dateStyle: "long", timeStyle: "short" })}
+                {c.finishedAt.toLocaleString("fr-CA", { dateStyle: "long", timeStyle: "short", timeZone: "America/Toronto" })}
               </strong>{" "}
               — durée{" "}
               {dureeLisible(
@@ -241,48 +215,28 @@ export default async function CampagnePage({
         />
       )}
 
-      {/* ── Édition ─────────────────────────────────────────────── */}
-      <form action={modifierCampagne.bind(null, c.id)} className="space-y-3 rounded-md border p-4">
-        <p className="text-sm font-medium">Contenu</p>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label className="space-y-1 text-xs text-muted-foreground">
-            Nom interne
-            <input name="name" defaultValue={c.name} className={champ} required disabled={c.status === "ENVOYEE"} />
-          </label>
-          <label className="space-y-1 text-xs text-muted-foreground">
-            Objet du courriel
-            <input name="subject" defaultValue={c.subject} className={champ} required disabled={c.status === "ENVOYEE"} />
-          </label>
-        </div>
-        <label className="block space-y-1 text-xs text-muted-foreground">
-          Message
-          <textarea
-            name="bodyHtml"
-            defaultValue={c.bodyHtml}
-            rows={12}
-            required
-            disabled={c.status === "ENVOYEE"}
-            className={cn(champ, "h-auto py-2 font-mono text-xs leading-relaxed")}
-          />
-        </label>
-
-        {fige && (
-          <p className="text-xs text-amber-600 dark:text-amber-400">
-            La liste est figée. Modifier la cible n&apos;a d&apos;effet
-            qu&apos;après « Rafraîchir la liste ».
-          </p>
-        )}
-        <ChampsDestinataires
-          groupes={groupes}
-          contacts={contacts}
-          segment={seg}
-          desactive={c.status === "ENVOYEE"}
+      {choix ? (
+        <CampagneEdition
+          key={c.updatedAt.getTime()}
+          campagne={{ id: c.id, name: c.name, subject: c.subject, bodyHtml: c.bodyHtml }}
+          categories={choix.categories}
+          contacts={choix.contacts}
+          selection={seg.contactIds ?? []}
         />
+      ) : (
+        <details className="rounded-md border p-4 text-sm">
+          <summary className="cursor-pointer font-medium">Voir le message envoyé — « {c.subject} »</summary>
+          <pre className="mt-3 font-sans whitespace-pre-wrap text-muted-foreground">{htmlVersTexte(corpsVersHtml(c.bodyHtml))}</pre>
+        </details>
+      )}
 
-        <Button type="submit" size="sm" disabled={c.status === "ENVOYEE"}>
-          Enregistrer
-        </Button>
-      </form>
+      {envoyes > 0 && (
+        <p className="text-xs text-muted-foreground">
+          Les ouvertures sont une bonne indication, pas une certitude : certaines messageries bloquent les images
+          (ouvert, mais pas compté), et Apple Mail les charge parfois tout seul. Ouvrir la copie dans tes
+          « Éléments envoyés » compte aussi.
+        </p>
+      )}
 
       {/* ── Liste des destinataires ─────────────────────────────── */}
       {deliveries > 0 && (
@@ -294,10 +248,13 @@ export default async function CampagnePage({
             <div className="flex flex-wrap gap-1 text-sm">
               {[
                 ["tous", `Tous (${deliveries})`],
-                ["ENVOYE", `Reçus (${envoyes})`],
-                ["EN_ATTENTE", `À venir (${enAttente})`],
-                ["ECHEC", `Échecs (${echecs})`],
-                ["IGNORE", `Ignorés (${ignores})`],
+                ["ouvert", `Ouvert (${ouverts})`],
+                ["pas-ouvert", `Pas ouvert (${envoyes - ouverts})`],
+                ...(repondus ? [["repondu", `Répondu (${repondus})`]] : []),
+                ...(desabonnes ? [["desabonne", `Désabonné (${desabonnes})`]] : []),
+                ...(enAttente ? [["EN_ATTENTE", `À venir (${enAttente})`]] : []),
+                ...(echecs ? [["ECHEC", `Échecs (${echecs})`]] : []),
+                ...(ignores ? [["IGNORE", `Ignorés (${ignores})`]] : []),
               ].map(([v, label]) => (
                 <Link
                   key={v}
@@ -327,7 +284,21 @@ export default async function CampagnePage({
                     key={d.id}
                     className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-sm"
                   >
-                    <span className="min-w-0 flex-1 basis-56 truncate">{d.email}</span>
+                    <span className="min-w-0 flex-1 basis-56">
+                      <span className="block truncate">{d.email}</span>
+                      <span className="block truncate text-xs text-muted-foreground">
+                        {d.contact.client?.companyName ?? d.contact.name ?? ""}
+                      </span>
+                    </span>
+                    {d.status === "ENVOYE" && (
+                      <span className={cn("text-xs", d.openCount ? "font-medium" : "text-muted-foreground")}>
+                        {d.openCount
+                          ? `Ouvert ${d.openCount} fois · ${quand(d.lastOpenAt!)}`
+                          : "Pas ouvert"}
+                      </span>
+                    )}
+                    {d.repliedAt && <Badge>A répondu</Badge>}
+                    {d.unsubscribedAt && <Badge variant="destructive">Désabonné</Badge>}
                     <Badge
                       variant={
                         d.status === "ENVOYE"
@@ -340,12 +311,7 @@ export default async function CampagnePage({
                       {STATUT_ENVOI[d.status] ?? d.status}
                     </Badge>
                     <span className="w-40 text-right text-xs tabular-nums text-muted-foreground">
-                      {d.sentAt
-                        ? d.sentAt.toLocaleString("fr-CA", {
-                            dateStyle: "short",
-                            timeStyle: "short",
-                          })
-                        : "—"}
+                      {d.sentAt ? quand(d.sentAt) : "—"}
                     </span>
                     {/* La raison de l'echec, en clair : sans elle, un echec
                         n'apprend rien et ne se corrige pas. */}

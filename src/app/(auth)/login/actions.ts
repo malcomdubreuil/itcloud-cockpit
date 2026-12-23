@@ -10,8 +10,9 @@ export type LoginState = {
 
 const MESSAGES: Record<string, string> = {
   identifiants_invalides: "Courriel ou mot de passe invalide.",
-  mfa_requise: "Entre ton code d'authentification à 6 chiffres.",
-  mfa_invalide: "Code d'authentification invalide ou expiré.",
+  mfa_requise: "",
+  mfa_invalide: "Code invalide ou déjà utilisé. Attends le prochain code et réessaie.",
+  trop_essais: "Trop d'essais ratés. Réessaie dans 15 minutes.",
 };
 
 export async function loginAction(
@@ -22,7 +23,9 @@ export async function loginAction(
     await signIn("credentials", {
       email: formData.get("email"),
       password: formData.get("password"),
-      totp: formData.get("totp") || undefined,
+      // Omis quand il est vide : signIn() passe par URLSearchParams, qui
+      // enverrait sinon le mot « undefined » comme code.
+      ...(formData.get("totp") ? { totp: formData.get("totp") } : {}),
       redirectTo: "/dashboard",
     });
     return {};

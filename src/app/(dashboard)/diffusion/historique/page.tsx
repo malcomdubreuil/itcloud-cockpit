@@ -67,6 +67,9 @@ export default async function HistoriquePage({
           status: true,
           sentAt: true,
           error: true,
+          openCount: true,
+          repliedAt: true,
+          unsubscribedAt: true,
           campaign: { select: { id: true, name: true, subject: true } },
         },
       }),
@@ -113,7 +116,7 @@ export default async function HistoriquePage({
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         {[
-          { label: "Courriels reçus", value: String(compte("ENVOYE")) },
+          { label: "Courriels envoyés", value: String(compte("ENVOYE")) },
           { label: "Échecs", value: String(compte("ECHEC")) },
           { label: "Campagnes envoyées", value: String(campagnesEnvoyees) },
           {
@@ -161,7 +164,7 @@ export default async function HistoriquePage({
       <div className="flex flex-wrap gap-1 text-sm">
         {[
           ["tous", "Tous"],
-          ["ENVOYE", `Reçus (${compte("ENVOYE")})`],
+          ["ENVOYE", `Envoyés (${compte("ENVOYE")})`],
           ["ECHEC", `Échecs (${compte("ECHEC")})`],
           ["EN_ATTENTE", `À venir (${compte("EN_ATTENTE")})`],
           ["IGNORE", `Ignorés (${compte("IGNORE")})`],
@@ -207,6 +210,13 @@ export default async function HistoriquePage({
                 >
                   {d.campaign.name}
                 </Link>
+                {d.status === "ENVOYE" && (
+                  <span className="text-xs text-muted-foreground">
+                    {d.openCount ? `Ouvert ${d.openCount} fois` : "Pas ouvert"}
+                    {d.repliedAt && " · a répondu"}
+                    {d.unsubscribedAt && " · s'est désabonné"}
+                  </span>
+                )}
                 <Badge
                   variant={
                     d.status === "ENVOYE"

@@ -7,6 +7,7 @@ import { assertCan } from "@/application/policies/can";
 import { prisma } from "@/infrastructure/db/prisma";
 import { audit } from "@/infrastructure/db/audit";
 import { whereDuSegment, type Segment } from "@/lib/diffusion";
+import { tenter } from "@/lib/tenter";
 import { envoyerEssai, traiterFile } from "@/infrastructure/microsoft/envoi-campagne";
 import { graphEstConfigure, lireConfigGraph } from "@/infrastructure/microsoft/graph";
 import { lireReglages, manquePourEnvoyer } from "@/lib/reglages-diffusion";
@@ -28,33 +29,32 @@ async function requireUser() {
 }
 
 function lireSegment(formData: FormData): Segment {
-  // Choix manuel : il REMPLACE les criteres. On ne melange pas « ces dix-la »
-  // avec « tous les clients Hebergement » — la cible deviendrait indescriptible,
-  // et sur un envoi en nombre ne pas savoir a qui l on ecrit est le pire defaut.
-  if (formData.get("cible") === "manuel") {
-    const ids = formData
-      .getAll("contactIds")
-      .map((v) => String(v).trim())
-      .filter(Boolean);
-    if (ids.length === 0) {
-      throw new Error("Choisis au moins un destinataire, ou repasse en ciblage par critères.");
-    }
-    return { contactIds: [...new Set(ids)] };
-  }
-
-  const division = String(formData.get("division") ?? "").trim();
-  const groupeProduit = String(formData.get("groupeProduit") ?? "").trim();
-  const produitContient = String(formData.get("produitContient") ?? "").trim();
-  const inclureSansClient = formData.get("inclureSansClient") === "on";
-  return {
-    ...(division === "ITCLOUD" || division === "HEBERGEMENT" ? { division } : {}),
-    ...(groupeProduit ? { groupeProduit } : {}),
-    ...(produitContient ? { produitContient } : {}),
-    ...(inclureSansClient ? { inclureSansClient: true } : {}),
-  };
+  const ids = formData.getAll("contactIds").map((v) => String(v).trim()).filter(Boolean);
+  return { contactIds: [...new Set(ids)] };
 }
 
-export async function creerCampagne(formData: FormData): Promise<void> {
+/** Met la file d'attente au même état que les cases cochées : ajoute les
+ *  nouveaux, RETIRE ceux qu'on a décochés. Ce qui est parti n'est pas touché. */
+async function synchroniserFile(tenantId: string, campaignId: string, segment: Segment) {
+  const destinataires = await prisma.mailingContact.findMany({
+    where: whereDuSegment(tenantId, segment),
+    select: { id: true, email: true },
+  });
+  const [, ajout] = await prisma.$transaction([
+    prisma.mailingDelivery.deleteMany({
+      where: { campaignId, status: "EN_ATTENTE", contactId: { notIn: destinataires.map((d) => d.id) } },
+    }),
+    // La clé unique (campagne, contact) empêche tout doublon.
+    prisma.mailingDelivery.createMany({
+      data: destinataires.map((d) => ({ tenantId, campaignId, contactId: d.id, email: d.email, status: "EN_ATTENTE" })),
+      skipDuplicates: true,
+    }),
+  ]);
+  const total = await prisma.mailingDelivery.count({ where: { campaignId } });
+  return { vises: destinataires.length, ajoutes: ajout.count, total };
+}
+
+async function creerCampagneInterne(formData: FormData): Promise<void> {
   const user = await requireUser();
 
   const name = String(formData.get("name") ?? "").trim().slice(0, 191);
@@ -91,7 +91,7 @@ export async function creerCampagne(formData: FormData): Promise<void> {
   redirect(`/diffusion/campagnes/${created.id}`);
 }
 
-export async function modifierCampagne(
+async function modifierCampagneInterne(
   campaignId: string,
   formData: FormData,
 ): Promise<void> {
@@ -101,8 +101,8 @@ export async function modifierCampagne(
     select: { id: true, status: true },
   });
   if (!c) throw new Error("Campagne introuvable");
-  if (c.status === "ENVOYEE") {
-    throw new Error("Cette campagne est déjà envoyée — elle ne se modifie plus.");
+  if (c.status === "ENVOYEE" || c.status === "EN_COURS") {
+    throw new Error("Cette campagne est partie — elle ne se modifie plus.");
   }
 
   const name = String(formData.get("name") ?? "").trim().slice(0, 191);
@@ -110,10 +110,14 @@ export async function modifierCampagne(
   const bodyHtml = String(formData.get("bodyHtml") ?? "").trim();
   if (!name || !subject || !bodyHtml) throw new Error("Nom, objet et message sont requis.");
 
+  const segment = lireSegment(formData);
   await prisma.mailingCampaign.update({
     where: { id: campaignId },
-    data: { name, subject, bodyHtml, segment: lireSegment(formData) as object },
+    data: { name, subject, bodyHtml, segment: segment as object },
   });
+  // Déjà préparée : la liste suit les cases, sinon une personne décochée
+  // recevrait quand même le courriel.
+  if (c.status === "PRETE") await synchroniserFile(user.tenantId, campaignId, segment);
 
   await audit({
     tenantId: user.tenantId,
@@ -129,7 +133,7 @@ export async function modifierCampagne(
 
 /** Fige la liste des destinataires. Idempotent : relancer n'ajoute que les
  *  contacts manquants et ne recrée jamais une ligne déjà envoyée. */
-export async function preparerEnvoi(campaignId: string): Promise<{
+async function preparerEnvoiInterne(campaignId: string): Promise<{
   ajoutes: number;
   total: number;
 }> {
@@ -140,29 +144,11 @@ export async function preparerEnvoi(campaignId: string): Promise<{
   });
   if (!c) throw new Error("Campagne introuvable");
   if (c.status === "ENVOYEE") throw new Error("Campagne déjà envoyée.");
+  if (c.status === "EN_COURS") throw new Error("L'envoi est en cours.");
 
-  const destinataires = await prisma.mailingContact.findMany({
-    where: whereDuSegment(user.tenantId, (c.segment ?? {}) as Segment),
-    select: { id: true, email: true },
-  });
-  if (destinataires.length === 0) {
-    throw new Error("Ce segment ne vise aucun destinataire joignable.");
-  }
-
-  // createMany + skipDuplicates : la clé unique (campagne, contact) fait le
-  // travail, rien ne peut être inséré deux fois.
-  const res = await prisma.mailingDelivery.createMany({
-    data: destinataires.map((d) => ({
-      tenantId: user.tenantId,
-      campaignId,
-      contactId: d.id,
-      email: d.email,
-      status: "EN_ATTENTE",
-    })),
-    skipDuplicates: true,
-  });
-
-  const total = await prisma.mailingDelivery.count({ where: { campaignId } });
+  const res = await synchroniserFile(user.tenantId, campaignId, (c.segment ?? {}) as Segment);
+  if (res.vises === 0) throw new Error("Coche au moins un destinataire, puis enregistre.");
+  const total = res.total;
 
   await prisma.mailingCampaign.update({
     where: { id: campaignId },
@@ -175,16 +161,16 @@ export async function preparerEnvoi(campaignId: string): Promise<{
     action: "mailing.campaign_prepare",
     entityType: "MailingCampaign",
     entityId: campaignId,
-    after: { ajoutes: res.count, total },
+    after: { ajoutes: res.ajoutes, total },
   });
 
   revalidatePath(`/diffusion/campagnes/${campaignId}`);
-  return { ajoutes: res.count, total };
+  return { ajoutes: res.ajoutes, total };
 }
 
 /** Remet une campagne préparée en brouillon : vide la file des envois NON
  *  encore partis. Les lignes déjà envoyées sont conservées (trace). */
-export async function remettreEnBrouillon(campaignId: string): Promise<void> {
+async function remettreEnBrouillonInterne(campaignId: string): Promise<void> {
   const user = await requireUser();
   const c = await prisma.mailingCampaign.findFirst({
     where: { id: campaignId, tenantId: user.tenantId },
@@ -204,7 +190,7 @@ export async function remettreEnBrouillon(campaignId: string): Promise<void> {
   revalidatePath(`/diffusion/campagnes/${campaignId}`);
 }
 
-export async function supprimerCampagne(campaignId: string): Promise<void> {
+async function supprimerCampagneInterne(campaignId: string): Promise<void> {
   const user = await requireUser();
   const c = await prisma.mailingCampaign.findFirst({
     where: { id: campaignId, tenantId: user.tenantId },
@@ -239,7 +225,7 @@ export async function supprimerCampagne(campaignId: string): Promise<void> {
 /** Envoi d'essai vers UNE adresse — par défaut celle de la personne
  *  connectée. Ne touche ni la file, ni les compteurs, ni les abonnés. C'est
  *  le passage obligé avant de viser la liste complète. */
-export async function envoyerEssaiCampagne(
+async function envoyerEssaiCampagneInterne(
   campaignId: string,
   adresse?: string,
 ): Promise<{ destinataire: string }> {
@@ -271,7 +257,7 @@ export async function envoyerEssaiCampagne(
 /** Démarre l'envoi : la campagne passe EN_COURS et le cron prend le relais.
  *  On traite aussitôt un premier petit lot pour que quelque chose se passe
  *  visiblement — attendre la minute suivante donnerait l'impression d'un bug. */
-export async function lancerEnvoi(campaignId: string): Promise<{
+async function lancerEnvoiInterne(campaignId: string): Promise<{
   enAttente: number;
   premierLot: number;
 }> {
@@ -313,10 +299,12 @@ export async function lancerEnvoi(campaignId: string): Promise<{
     throw new Error("Aucun destinataire en attente pour cette campagne.");
   }
 
-  await prisma.mailingCampaign.update({
-    where: { id: campaignId },
+  // Sous condition : deux clics rapprochés ne lancent qu'un seul envoi.
+  const { count } = await prisma.mailingCampaign.updateMany({
+    where: { id: campaignId, status: "PRETE" },
     data: { status: "EN_COURS", startedAt: new Date(), testMode: false },
   });
+  if (count === 0) throw new Error("L'envoi est déjà en cours.");
 
   await audit({
     tenantId: user.tenantId,
@@ -343,7 +331,7 @@ export async function lancerEnvoi(campaignId: string): Promise<{
 
 /** Arrête un envoi en cours. Ce qui est parti est parti — on empêche
  *  seulement la suite. */
-export async function arreterEnvoi(campaignId: string): Promise<void> {
+async function arreterEnvoiInterne(campaignId: string): Promise<void> {
   const user = await requireUser();
   const c = await prisma.mailingCampaign.findFirst({
     where: { id: campaignId, tenantId: user.tenantId },
@@ -366,4 +354,38 @@ export async function arreterEnvoi(campaignId: string): Promise<void> {
   });
 
   revalidatePath(`/diffusion/campagnes/${campaignId}`);
+}
+
+export async function creerCampagne(formData: FormData) {
+  return tenter(() => creerCampagneInterne(formData));
+}
+
+export async function modifierCampagne(campaignId: string,
+  formData: FormData,) {
+  return tenter(() => modifierCampagneInterne(campaignId, formData));
+}
+
+export async function preparerEnvoi(campaignId: string) {
+  return tenter(() => preparerEnvoiInterne(campaignId));
+}
+
+export async function remettreEnBrouillon(campaignId: string) {
+  return tenter(() => remettreEnBrouillonInterne(campaignId));
+}
+
+export async function supprimerCampagne(campaignId: string) {
+  return tenter(() => supprimerCampagneInterne(campaignId));
+}
+
+export async function envoyerEssaiCampagne(campaignId: string,
+  adresse?: string,) {
+  return tenter(() => envoyerEssaiCampagneInterne(campaignId, adresse));
+}
+
+export async function lancerEnvoi(campaignId: string) {
+  return tenter(() => lancerEnvoiInterne(campaignId));
+}
+
+export async function arreterEnvoi(campaignId: string) {
+  return tenter(() => arreterEnvoiInterne(campaignId));
 }

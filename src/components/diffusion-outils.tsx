@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import { Download, Loader2, Plus, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { lire } from "@/lib/tenter";
 import { ajouterContact, importerDepuisClients } from "@/app/(dashboard)/diffusion/actions";
 import { cn } from "@/lib/utils";
 
@@ -26,7 +27,7 @@ export function DiffusionOutils({ clients }: { clients: ClientOption[] }) {
   const importer = () =>
     start(async () => {
       try {
-        const r = await importerDepuisClients();
+        const r = lire(await importerDepuisClients());
         toast.success(
           `${r.crees} contact${r.crees > 1 ? "s" : ""} importé${r.crees > 1 ? "s" : ""} · ${r.ignores} déjà présent${r.ignores > 1 ? "s" : ""} · ${r.invalides} adresse${r.invalides > 1 ? "s" : ""} inutilisable${r.invalides > 1 ? "s" : ""}`,
           { duration: 10000 },
@@ -44,7 +45,7 @@ export function DiffusionOutils({ clients }: { clients: ClientOption[] }) {
       fd.set("role", role);
       fd.set("clientId", clientId);
       try {
-        await ajouterContact(fd);
+        lire(await ajouterContact(fd));
         toast.success(`${email} ajouté à la liste.`);
         setEmail("");
         setName("");

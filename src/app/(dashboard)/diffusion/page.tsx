@@ -7,7 +7,6 @@ import { prisma } from "@/infrastructure/db/prisma";
 import { filtreMots } from "@/lib/recherche";
 import { DiffusionOutils } from "@/components/diffusion-outils";
 import { ContactActions } from "@/components/contact-actions";
-import { SegmentExplorer } from "@/components/segment-explorer";
 import { DiffusionTabs } from "@/components/diffusion-tabs";
 import { CONSENT_LABEL } from "@/lib/diffusion";
 import { Badge } from "@/components/ui/badge";
@@ -56,7 +55,7 @@ export default async function DiffusionPage({
     })),
   };
 
-  const [contacts, total, abonnes, desabonnes, rebonds, sansCourriel, groupesRaw, clients] =
+  const [contacts, total, abonnes, desabonnes, rebonds, sansCourriel, clients] =
     await Promise.all([
       prisma.mailingContact.findMany({
         where,
@@ -84,12 +83,6 @@ export default async function DiffusionPage({
       prisma.client.count({
         where: { tenantId, deletedAt: null, OR: [{ email: null }, { email: "" }] },
       }),
-      prisma.product.findMany({
-        where: { tenantId, deletedAt: null },
-        select: { group: true },
-        distinct: ["group"],
-        orderBy: { group: "asc" },
-      }),
       prisma.client.findMany({
         where: { tenantId, deletedAt: null },
         orderBy: { companyName: "asc" },
@@ -97,8 +90,17 @@ export default async function DiffusionPage({
       }),
     ]);
 
-  const groupes = groupesRaw.map((g) => g.group).filter(Boolean) as string[];
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
+
+  const ids = contacts.map((c) => c.id);
+  const [recus, lus] = await Promise.all(
+    [{}, { openCount: { gt: 0 } }].map(async (f) => {
+      const g = await prisma.mailingDelivery.groupBy({
+        by: ["contactId"], where: { contactId: { in: ids }, status: "ENVOYE", ...f }, _count: { _all: true },
+      });
+      return new Map(g.map((x) => [x.contactId, x._count._all]));
+    }),
+  );
 
   const buildUrl = (o: Record<string, string>) => {
     const p = new URLSearchParams();
@@ -114,10 +116,8 @@ export default async function DiffusionPage({
         <div>
           <h1 className="text-2xl font-semibold">Liste de diffusion</h1>
           <p className="max-w-2xl text-sm text-muted-foreground">
-            Vos abonnés et leurs consentements. Les segments se déduisent des
-            produits de chaque client — pas de liste à tenir à la main.{" "}
-            <strong>Aucun envoi n&apos;est possible pour l&apos;instant</strong> :
-            l&apos;envoi arrive à la prochaine étape.
+            Tes abonnés : les courriels de tes clients, ceux qui s&apos;inscrivent sur le site web et
+            ceux que tu ajoutes à la main. Pour écrire à un groupe, va dans Campagnes.
           </p>
         </div>
         <DiffusionOutils
@@ -147,8 +147,6 @@ export default async function DiffusionPage({
           </Card>
         ))}
       </div>
-
-      <SegmentExplorer groupes={groupes} />
 
       <form className="flex flex-wrap gap-2" action="/diffusion">
         <Input
@@ -204,6 +202,11 @@ export default async function DiffusionPage({
                   <Badge variant={c.consent === "RETIRE" ? "secondary" : "outline"}>
                     {CONSENT_LABEL[c.consent] ?? c.consent}
                   </Badge>
+                  {recus.has(c.id) && (
+                    <span className="text-xs tabular-nums text-muted-foreground">
+                      {lus.get(c.id) ?? 0} ouvert{(lus.get(c.id) ?? 0) > 1 ? "s" : ""} sur {recus.get(c.id)}
+                    </span>
+                  )}
                   {c.bouncedAt && <Badge variant="secondary">Rebond</Badge>}
                   {!c.client && <Badge variant="outline">Sans client</Badge>}
                   <span className="w-32 truncate text-right text-xs text-muted-foreground">

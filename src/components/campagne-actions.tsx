@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { lire } from "@/lib/tenter";
 import {
   arreterEnvoi,
   envoyerEssaiCampagne,
@@ -63,7 +64,7 @@ export function CampagneActions({
           onClick={() =>
             executer(async () => {
               try {
-                const r = await preparerEnvoi(campaignId);
+                const r = lire(await preparerEnvoi(campaignId));
                 toast.success(
                   `${r.total} destinataire${r.total > 1 ? "s" : ""} figé${r.total > 1 ? "s" : ""}` +
                     (r.ajoutes !== r.total ? ` (${r.ajoutes} ajouté(s))` : ""),
@@ -89,7 +90,7 @@ export function CampagneActions({
             onClick={() =>
               executer(async () => {
                 try {
-                  const r = await envoyerEssaiCampagne(campaignId, dest);
+                  const r = lire(await envoyerEssaiCampagne(campaignId, dest));
                   toast.success(`Essai envoyé à ${r.destinataire}.`);
                 } catch (e) {
                   toast.error(e instanceof Error ? e.message : "Échec", {
@@ -123,7 +124,7 @@ export function CampagneActions({
                 onClick={() =>
                   executer(async () => {
                     try {
-                      const r = await lancerEnvoi(campaignId);
+                      const r = lire(await lancerEnvoi(campaignId));
                       toast.success(
                         `Envoi lancé vers ${r.enAttente} destinataire(s). ` +
                           "Il se poursuit en arrière-plan.",
@@ -161,34 +162,12 @@ export function CampagneActions({
 
           <Button
             size="sm"
-            variant="outline"
-            disabled={pending}
-            onClick={() =>
-              executer(async () => {
-                try {
-                  const r = await preparerEnvoi(campaignId);
-                  toast.success(
-                    r.ajoutes > 0
-                      ? `${r.ajoutes} nouveau(x) destinataire(s) ajouté(s) — ${r.total} au total.`
-                      : `Liste à jour — ${r.total} destinataire(s).`,
-                  );
-                } catch (e) {
-                  toast.error(e instanceof Error ? e.message : "Échec");
-                }
-              })
-            }
-          >
-            <ListChecks className="h-3.5 w-3.5" /> Rafraîchir la liste
-          </Button>
-
-          <Button
-            size="sm"
             variant="ghost"
             disabled={pending}
             onClick={() =>
               executer(async () => {
                 try {
-                  await remettreEnBrouillon(campaignId);
+                  lire(await remettreEnBrouillon(campaignId));
                   toast.success("Campagne remise en brouillon.");
                 } catch (e) {
                   toast.error(e instanceof Error ? e.message : "Échec");
@@ -209,7 +188,7 @@ export function CampagneActions({
           onClick={() =>
             executer(async () => {
               try {
-                await arreterEnvoi(campaignId);
+                lire(await arreterEnvoi(campaignId));
                 toast.success("Envoi arrêté. Ce qui est déjà parti reste parti.");
               } catch (e) {
                 toast.error(e instanceof Error ? e.message : "Échec");
@@ -232,7 +211,7 @@ export function CampagneActions({
               onClick={() =>
                 executer(async () => {
                   try {
-                    await supprimerCampagne(campaignId);
+                    lire(await supprimerCampagne(campaignId));
                   } catch (e) {
                     const msg = e instanceof Error ? e.message : "Échec";
                     if (!msg.includes("NEXT_REDIRECT")) toast.error(msg);
