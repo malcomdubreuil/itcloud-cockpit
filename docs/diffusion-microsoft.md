@@ -131,11 +131,16 @@ minutes, bien plus qu'une requête web. L'envoi se fait donc par petits lots,
 déclenchés chaque minute :
 
 ```
-* * * * * curl -s -m 110 -H "Authorization: Bearer $CRON_SECRET" https://www.erp.god-info.com/api/cron/diffusion > /dev/null
+* * * * * /home/godinfo/bin/cron-diffusion.sh >/dev/null 2>&1
 ```
 
-Remplacer `$CRON_SECRET` par la valeur du `.env`. Quand aucune campagne n'est
-en cours, l'appel ne fait presque rien.
+Le script lit `CRON_SECRET` dans le `.env` **en retirant les guillemets** : avec
+eux, l'ERP répond 401 et seuls les 3 premiers courriels d'une campagne (envoyés
+au clic) partent. Quand aucune campagne n'est en cours, l'appel ne fait presque
+rien.
+
+Pour vérifier : `cat ~/cron-diffusion.etat` montre l'heure et la réponse du
+dernier passage ; elle doit dater de moins de deux minutes et finir par `[200]`.
 
 ## 5. Vérifier
 
