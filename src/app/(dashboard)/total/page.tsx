@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { auth } from "@/auth";
 import { prisma } from "@/infrastructure/db/prisma";
 import { coteDuService, coteMensuelle } from "@/lib/cote-revendeur";
-import { yearlyRevenue } from "@/lib/taches";
+import { estForfaitSite, forfaitParMois, yearlyRevenue } from "@/lib/taches";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
 export const metadata: Metadata = { title: "Dashboard total" };
@@ -106,14 +106,34 @@ export default async function TotalPage() {
   }
 
   // ── Tâches récurrentes ────────────────────────────────────────────────
+  // Un forfait de site web compte dans l'Hébergement, comme au Dashboard de
+  // cette division : il ne doit donc pas compter ici une deuxième fois.
   let ventesTaches = 0;
+  let nbTaches = 0;
   const clientsTaches = new Set<string>();
+  const clientsHebNoms = new Set(clientsHeb.map((c) => cleNom(c.companyName)));
+  let clientsForfaits = 0;
   const periodeDeTache = new Map<string, number>();
   for (const t of taches) {
-    const parMois = yearlyRevenue(Number(t.price), t.periodDays) / 12;
-    ventesTaches += parMois;
+    const forfait = estForfaitSite(t.title);
+    const parMois = forfait
+      ? forfaitParMois(Number(t.price), t.periodDays)
+      : yearlyRevenue(Number(t.price), t.periodDays) / 12;
     periodeDeTache.set(t.id, t.periodDays);
     const nom = t.qboCustomer?.displayName ?? t.client?.companyName ?? t.clientNom ?? "";
+    if (forfait) {
+      divisions.HEBERGEMENT.quantite += 1;
+      divisions.HEBERGEMENT.ventes += parMois;
+      ajouteFamille("Hébergement", t.title.trim(), 1, parMois);
+      const cle = cleNom(nom);
+      if (cle && !clientsHebNoms.has(cle)) {
+        clientsHebNoms.add(cle);
+        clientsForfaits += 1;
+      }
+      continue;
+    }
+    ventesTaches += parMois;
+    nbTaches += 1;
     if (nom.trim()) clientsTaches.add(cleNom(nom));
     ajouteFamille("Tâches récurrentes", t.title.trim() || "Tâche", 1, parMois);
   }
@@ -137,11 +157,11 @@ export default async function TotalPage() {
       ventes: divisions.ITCLOUD.ventes, couts: divisions.ITCLOUD.couts,
     },
     {
-      nom: "Hébergement" as Secteur, clients: clientsHeb.length, quantite: divisions.HEBERGEMENT.quantite, unite: "produits",
+      nom: "Hébergement" as Secteur, clients: clientsHeb.length + clientsForfaits, quantite: divisions.HEBERGEMENT.quantite, unite: "produits",
       ventes: divisions.HEBERGEMENT.ventes, couts: divisions.HEBERGEMENT.couts,
     },
     {
-      nom: "Tâches récurrentes" as Secteur, clients: clientsTaches.size, quantite: taches.length, unite: "tâches",
+      nom: "Tâches récurrentes" as Secteur, clients: clientsTaches.size, quantite: nbTaches, unite: "tâches",
       ventes: ventesTaches, couts: 0,
     },
   ].map((s) => ({ ...s, profit: s.ventes - s.couts }));
@@ -153,7 +173,7 @@ export default async function TotalPage() {
   const cote = divisions.ITCLOUD.cote + divisions.HEBERGEMENT.cote;
   const clientsDistincts = new Set([
     ...clientsIt.map((c) => cleNom(c.companyName)),
-    ...clientsHeb.map((c) => cleNom(c.companyName)),
+    ...clientsHebNoms,
     ...clientsTaches,
   ]).size;
   const listeFamilles = [...familles.values()].sort((a, b) => b.ventes - a.ventes);
@@ -168,7 +188,7 @@ export default async function TotalPage() {
     { label: "Clients", value: String(clientsDistincts) },
     { label: "Licences ITCloud", value: String(divisions.ITCLOUD.quantite) },
     { label: "Produits d'hébergement", value: String(divisions.HEBERGEMENT.quantite) },
-    { label: "Tâches récurrentes", value: String(taches.length) },
+    { label: "Tâches récurrentes", value: String(nbTaches) },
   ];
 
   return (
@@ -259,7 +279,7 @@ export default async function TotalPage() {
                   <td className="px-4 py-2">Total</td>
                   <td className="px-3 py-2 text-right tabular-nums">{clientsDistincts}</td>
                   <td className="px-3 py-2 text-right tabular-nums">
-                    {divisions.ITCLOUD.quantite + divisions.HEBERGEMENT.quantite + taches.length}
+                    {divisions.ITCLOUD.quantite + divisions.HEBERGEMENT.quantite + nbTaches}
                   </td>
                   <td className="px-3 py-2 text-right tabular-nums">{cad.format(ventes)}</td>
                   <td className="px-3 py-2 text-right tabular-nums">{cad.format(ventes * 12)}</td>
@@ -273,7 +293,8 @@ export default async function TotalPage() {
           </CardContent>
         </Card>
         <p className="text-xs text-muted-foreground">
-          Ventes = ce que je facture pour les services actifs, ramené au mois
+          Ventes = ce que je facture pour les services actifs, ramené au mois (les forfaits de site web
+          des tâches sont dans l&apos;Hébergement)
           {cote > 0 ? `, une fois la cote des revendeurs enlevée (${cad.format(cote)}/mois)` : ""}. Un client
           présent dans deux secteurs compte une seule fois dans le total. Un produit sans coût dans
           l&apos;ERP compte comme du profit à 100 %.

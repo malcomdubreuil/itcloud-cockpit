@@ -15,7 +15,9 @@ import { nommeurDeCompagnie } from "@/infrastructure/quickbooks/store";
 import { resumeCommissions } from "@/app/(dashboard)/commissions/actions";
 import { dureeDepuis } from "@/lib/commissions";
 import { venduALannee } from "@/lib/prix";
+import { estForfaitSite, forfaitParMois, taskUrgency } from "@/lib/taches";
 import { coteDuService, coteMensuelle } from "@/lib/cote-revendeur";
+import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import {
   Card,
@@ -38,6 +40,7 @@ const cad = new Intl.NumberFormat("fr-CA", {
   currency: "CAD",
   maximumFractionDigits: 0,
 });
+const cad2 = new Intl.NumberFormat("fr-CA", { style: "currency", currency: "CAD" });
 
 
 function daysUntil(d: Date): number {
@@ -64,7 +67,7 @@ export default async function DashboardPage() {
   // Fenêtre max : seuil d'alerte le plus large (60 j) + bande jaune (30 j).
   const inMaxDays = new Date(Date.now() + 90 * 86_400_000);
 
-  const [activeServices, clientCount, suspendedCount, dueRaw, fixedCosts] =
+  const [activeServices, clientCount, suspendedCount, dueRaw, fixedCosts, tachesRaw] =
     await Promise.all([
       // KPI = ce que JE facture : la facturation directe (ITCloud) est exclue
       prisma.clientService.findMany({
@@ -113,6 +116,20 @@ export default async function DashboardPage() {
         where: { tenantId, division, deletedAt: null, active: true },
         select: { amount: true, cycle: true },
       }),
+      // Les forfaits de site web se facturent dans les tâches récurrentes, mais
+      // ce sont des revenus d'hébergement : on les montre et on les compte ici.
+      division === "HEBERGEMENT"
+        ? prisma.recurringTask.findMany({
+            where: { tenantId, deletedAt: null, active: true },
+            orderBy: [{ nextDueDate: "asc" }, { title: "asc" }],
+            select: {
+              id: true, title: true, price: true, periodDays: true, nextDueDate: true,
+              lastQbInvoiceNo: true, clientNom: true,
+              client: { select: { companyName: true } },
+              qboCustomer: { select: { displayName: true } },
+            },
+          })
+        : [],
     ]);
 
   // KPI calculés en direct (les snapshots quotidiens arriveront en phase 3)
@@ -126,6 +143,20 @@ export default async function DashboardPage() {
     monthlyCost += (Number(s.unitCost) * s.quantity) / months;
     licenses += s.quantity;
   }
+  const forfaitsSite = tachesRaw
+    .filter((t) => estForfaitSite(t.title))
+    .map((t) => ({
+      id: t.id,
+      titre: t.title,
+      client: t.qboCustomer?.displayName ?? t.client?.companyName ?? t.clientNom ?? "—",
+      parMois: forfaitParMois(Number(t.price), t.periodDays),
+      echeance: t.nextDueDate,
+      urgence: taskUrgency(t.nextDueDate, t.periodDays, true),
+      facture: t.lastQbInvoiceNo,
+    }));
+  const forfaitsMois = forfaitsSite.reduce((t, f) => t + f.parMois, 0);
+  mrr += forfaitsMois;
+  licenses += forfaitsSite.length;
   // Les coûts fixes s'ajoutent au coût par licence : côté Hébergement le coût
   // unitaire est nul et tout le coût réel vit ici ; côté ITCloud c'est
   // l'inverse. Les deux mécanismes se cumulent proprement.
@@ -183,7 +214,7 @@ export default async function DashboardPage() {
           value: cad.format(commissions.total),
         }]
       : []),
-    { label: "Services actifs", value: String(activeServices.length) },
+    { label: "Services actifs", value: String(activeServices.length + forfaitsSite.length) },
     { label: "Services suspendus", value: String(suspendedCount) },
     { label: "À facturer (bientôt)", value: String(yellowTotal) },
   ];
@@ -291,6 +322,57 @@ export default async function DashboardPage() {
           </Card>
         ))}
       </div>
+      {forfaitsSite.length > 0 && (
+        <section className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-lg font-semibold">
+              Forfaits site web ({forfaitsSite.length})
+              <span className="ml-2 text-sm font-normal text-muted-foreground">
+                {cad2.format(forfaitsMois)}/mois, compris dans les revenus ci-dessus
+              </span>
+            </h2>
+            <Link
+              href="/taches"
+              className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
+            >
+              Tâches récurrentes <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
+          <Card className="py-0">
+            <CardContent className="overflow-x-auto px-0">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
+                    <th className="px-4 py-2 font-medium">Client</th>
+                    <th className="px-3 py-2 font-medium">Forfait</th>
+                    <th className="px-3 py-2 text-right font-medium">Prix / mois</th>
+                    <th className="px-3 py-2 text-right font-medium">Dernière facture</th>
+                    <th className="px-4 py-2 text-right font-medium">Prochaine échéance</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {forfaitsSite.map((f) => (
+                    <tr key={f.id} className="hover:bg-muted/40">
+                      <td className="px-4 py-1.5 font-medium">{f.client}</td>
+                      <td className="px-3 py-1.5 text-muted-foreground">{f.titre}</td>
+                      <td className="px-3 py-1.5 text-right tabular-nums">{cad2.format(f.parMois)}</td>
+                      <td className="px-3 py-1.5 text-right tabular-nums text-muted-foreground">{f.facture?.trim() || "—"}</td>
+                      <td
+                        className={cn(
+                          "px-4 py-1.5 text-right tabular-nums",
+                          f.urgence === "rouge" && "font-medium text-red-600 dark:text-red-400",
+                        )}
+                      >
+                        {f.echeance ? `${f.echeance.toLocaleDateString("fr-CA")} (${daysUntil(f.echeance)} j)` : "—"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </CardContent>
+          </Card>
+        </section>
+      )}
       <p className="text-xs text-muted-foreground">
         KPI calculés en direct sur les services actifs. Les coûts à 0 $ (47
         produits sans coût) gonflent le profit — complète-les dans Produits.

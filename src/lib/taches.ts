@@ -96,3 +96,18 @@ export function lireMontant(
   if (!Number.isFinite(montant) || montant < 0) return null;
   return { montant, heures: null };
 }
+
+/** Un forfait de site web (« Forfait Site web », « MAJ Site Web », « Site web
+ *  Chalet »…) se facture dans les tâches, mais c'est un revenu d'hébergement :
+ *  il compte au tableau de bord Hébergement (2026-12-29). Reconnu à son titre —
+ *  les mots « site web » —, sans case à cocher de plus. */
+export function estForfaitSite(titre: string): boolean {
+  return /\bsites?[\s-]+web\b/i.test(titre);
+}
+
+/** Prix d'un forfait ramené au mois. « Mensuel » vaut 12 fois par année, pas
+ *  365 ÷ 30 : un forfait à 69,99 $ doit se lire 69,99 $, pas 70,97 $. */
+export function forfaitParMois(price: number, periodDays: number): number {
+  const mois = { 30: 1, 90: 3, 180: 6, 365: 12 }[periodDays];
+  return mois ? price / mois : yearlyRevenue(price, periodDays) / 12;
+}
