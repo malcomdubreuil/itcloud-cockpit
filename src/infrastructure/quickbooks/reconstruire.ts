@@ -95,7 +95,7 @@ export type FactureSource = {
    *  plusieurs sortes de rabais : chaque entrée garde son article, son taux
    *  et le texte de la ligne qu'elle suivait, pour le remettre sous le même
    *  produit (2026-10-18). */
-  rabaisLignes?: { article: Ref; taux: number; texteProduit: string }[];
+  rabaisLignes?: { article: Ref; taux: number; texteProduit: string; prixProduit?: number }[];
   /** Les lignes de la source qui portaient un courriel — « Microsoft Business
    *  Standard (support@god-info.com) » : c'est lui qui dit à qui est la
    *  licence. Chaque courriel est reporté au bout de la ligne du même produit,
@@ -362,7 +362,13 @@ export function reconstruire(args: {
         for (const rl of source.rabaisLignes ?? []) {
           if (rl.taux >= 0 || vus.has(rl.article.id) || !produitParmi(premier.productName, [rl.texteProduit])) continue;
           vus.add(rl.article.id);
-          const montantRabais = arrondi(rl.taux * qte);
+          // La source vendait à l'année (10 × 48 $, rabais 10 × −12 $) et on
+          // facture maintenant 12 × 4 $ : le rabais se met au mois lui aussi
+          // (SOS Grossesse, 2026-1058).
+          const sourceALAnnee = qte > 1 && rl.prixProduit !== undefined
+            && Math.abs(rl.prixProduit - montant) < Math.abs(rl.prixProduit - prixLigne);
+          const taux = sourceALAnnee ? arrondi(rl.taux / qte) : rl.taux;
+          const montantRabais = arrondi(taux * qte);
           const nomRabais = rl.article.nom.split(":").pop() ?? rl.article.nom;
           lines.push({
             DetailType: "SalesItemLineDetail",
@@ -371,11 +377,11 @@ export function reconstruire(args: {
             SalesItemLineDetail: {
               ItemRef: { value: rl.article.id, name: rl.article.nom },
               Qty: qte,
-              UnitPrice: rl.taux,
+              UnitPrice: taux,
               ...(c.taxCode ? { TaxCodeRef: { value: c.taxCode.id } } : {}),
             },
           });
-          apercu.push({ type: "rabais", texte: `${qte} × ${rl.taux.toFixed(2)} $ ${nomRabais} = ${montantRabais.toFixed(2)} $`, qte, prixUnitaire: rl.taux, montant: montantRabais });
+          apercu.push({ type: "rabais", texte: `${qte} × ${taux.toFixed(2)} $ ${nomRabais} = ${montantRabais.toFixed(2)} $`, qte, prixUnitaire: taux, montant: montantRabais });
           total += montantRabais;
         }
         if (s.domaine) {
@@ -455,6 +461,11 @@ export function reconstruire(args: {
     }
   }
 
+  // QuickBooks refuse un total négatif, avec un message illisible : on le dit ici.
+  if (arrondi(total) < 0) {
+    return { ok: false, manques: [`le total serait négatif (${arrondi(total).toFixed(2)} $) : les rabais dépassent le prix des services`] };
+  }
+
   // 4. L'en-tête.
   const payload: Record<string, unknown> = {
     CustomerRef: { value: c.client!.id, name: c.client!.nom },
@@ -480,6 +491,57 @@ export function reconstruire(args: {
   if (source.memo !== undefined) payload.CustomerMemo = { value: bumpDates(source.memo, unite) };
 
   return { ok: true, payload, apercu, avertissements, total: arrondi(total), moisParService };
+}
+
+type LigneSource = {
+  DetailType?: string;
+  Amount?: number;
+  Description?: string;
+  SalesItemLineDetail?: { ItemRef?: { name?: string }; UnitPrice?: number; Qty?: number };
+};
+
+export type RabaisSource = { nom: string; description: string; taux: number; montant: number; texteProduit: string; prixProduit?: number };
+
+/** Les lignes de rabais d'une facture source, chacune avec son taux PAR UNITÉ
+ *  du produit qu'elle suit — celui qu'on remettra à la quantité du produit.
+ *
+ *  L'ancienne compagnie écrivait la cote du revendeur en un seul montant pour
+ *  l'année : « 12 × 7,40 $ » puis « 1 × −12 $ ». Prendre ce −12 $ comme taux
+ *  donnait 12 × −12 = −144 $, une facture négative que QuickBooks refuse
+ *  (Sonia Lupien, 2025-1401, 2026-12-28). Un rabais de quantité 1 sous un
+ *  produit de quantité 12 se répartit donc : 12 × −1 $.
+ *
+ *  La même cote a aussi été saisie à l'envers, « −12 × 1 $ » (2026-0788) :
+ *  c'est le même rabais. Les autres lignes à quantité négative restent de
+ *  côté — ce sont surtout des crédits ponctuels (« déjà payé »). */
+export function lireRabaisLignes(lignes: LigneSource[]): RabaisSource[] {
+  let produit: { texte: string; qte: number; prix?: number } | null = null;
+  const entrees: RabaisSource[] = [];
+  for (const l of lignes) {
+    if (l.DetailType !== "SalesItemLineDetail") continue;
+    const nom = (l.SalesItemLineDetail?.ItemRef?.name ?? "").split(":").pop() ?? "";
+    const description = (l.Description ?? "").trim();
+    const montant = l.Amount ?? 0;
+    if (montant >= 0 && !/rabais/i.test(nom)) {
+      produit = { texte: description || nom, qte: l.SalesItemLineDetail?.Qty ?? 1, prix: l.SalesItemLineDetail?.UnitPrice };
+      continue;
+    }
+    if (!produit || !(nom || description) || montant >= 0) continue;
+    const qte = l.SalesItemLineDetail?.Qty ?? 1;
+    if (qte === 0 || (qte < 0 && !estCoteRevendeur({ nom, description }))) continue;
+    const parts = qte === 1 && produit.qte > 1 ? produit.qte : Math.abs(qte);
+    const taux = -arrondi(Math.abs(montant) / parts);
+    if (taux < 0) entrees.push({ nom, description, taux, montant: Math.abs(montant), texteProduit: produit.texte, prixProduit: produit.prix });
+  }
+  return entrees;
+}
+
+/** La cote du revendeur, sous tous les noms qu'elle a portés : l'article
+ *  « RR », « Rabais revendeur web / cloud », ou la description « Rabais pour
+ *  les revendeur ». Pas les rabais sur les heures ni sur le matériel. */
+export function estCoteRevendeur(e: { nom: string; description: string }): boolean {
+  if (/^(rr|rabais revendeur (web|cloud))$/i.test(e.nom.trim())) return true;
+  return /rabais\s+(pour\s+les?\s+)?revendeur/i.test(e.description) && !/temps|mat[ée]riel/i.test(`${e.nom} ${e.description}`);
 }
 
 /** Repère, dans les lignes de texte d'une facture source, celle de la période

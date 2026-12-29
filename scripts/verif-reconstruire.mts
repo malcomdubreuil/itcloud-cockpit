@@ -9,8 +9,7 @@ import {
   texteEngagement,
   trierLignesTexte,
   type Correspondances,
-  type ServiceAFacturer,
-} from "@/infrastructure/quickbooks/reconstruire";
+  type ServiceAFacturer, lireRabaisLignes } from "@/infrastructure/quickbooks/reconstruire";
 
 let echecs = 0;
 function verifie(nom: string, condition: boolean, detail?: unknown) {
@@ -366,6 +365,33 @@ verifie("7. fin le 29 février", texteEngagement(new Date("2028-02-29T00:00:00Z"
     verifie("16. chaque ligne porte le code TPS/TVQ", articles.length === 2 && articles.every((l) => l.SalesItemLineDetail?.TaxCodeRef?.value === "9"), articles);
     verifie("16. taxes en sus, explicitement", r1.payload.GlobalTaxCalculation === "TaxExcluded", r1.payload.GlobalTaxCalculation);
   }
+}
+
+// ── 17. La cote du revendeur écrite en un montant pour l'année (1 × −12) redevient 12 × −1.
+{
+  const l = (nom: string, Description: string, Qty: number, UnitPrice: number) => ({ DetailType: "SalesItemLineDetail", Description, Amount: Math.round(Qty * UnitPrice * 100) / 100, SalesItemLineDetail: { ItemRef: { name: nom }, Qty, UnitPrice } });
+  const taux = (...lignes: ReturnType<typeof l>[]) => lireRabaisLignes(lignes).map((e) => e.taux);
+  const produit = l("Ventes", "Exchange Online Plan 1", 12, 7.4);
+  verifie("17. 1 × −12 sous 12 × 7,40 : −1", taux(produit, l("Temp:RR", "Rabais pour les revendeur", 1, -12)).join() === "-1", taux(produit, l("Temp:RR", "Rabais pour les revendeur", 1, -12)));
+  verifie("17. 12 × −1 : −1", taux(produit, l("Rabais revendeur cloud", "Rabais revendeur cloud", 12, -1)).join() === "-1");
+  verifie("17. −12 × 1, saisi à l'envers : −1", taux(produit, l("Temp:RR", "Rabais pour les revendeur", -12, 1)).join() === "-1");
+  verifie("17. 12 × −5 (30 Go) : −5", taux(l("30Go", "30Go", 12, 39.99), l("Rabais revendeur web", "Rabais revendeur web", 12, -5)).join() === "-5");
+  verifie("17. 1 × −5 sous 1 × 34,99 : −5", taux(l("DDNS", "DDNS", 1, 34.99), l("Rabais revendeur web", "Rabais revendeur web", 1, -5)).join() === "-5");
+  verifie("17. un crédit à quantité négative n'est pas une cote", taux(produit, l("Ventes", "Crédit spécial déjà payé", -1, 14.99)).length === 0);
+
+  const args = (t: number) => ({
+    services: [svc({ id: "a", productName: "Exchange Online (Plan 1) P1Y-A", unitPrice: 88.8, factureAuMois: true, quantity: 1 })],
+    correspondances: corr(),
+    source: { ...source, rabaisLignes: [{ article: { id: "70", nom: "Rabais revendeur cloud" }, taux: t, texteProduit: "Exchange Online Plan 1" }] },
+    txnDate: "2026-12-28", docNumber: "GI-2026-902", unite: "year" as const,
+  });
+  const bon = reconstruire(args(-1));
+  verifie("17. Sonia Lupien : 88,80 − 12 = 76,80", bon.ok && bon.total === 76.8, bon);
+  const annee = args(-12);
+  const r48 = reconstruire({ ...annee, source: { ...annee.source, rabaisLignes: annee.source.rabaisLignes.map((x) => ({ ...x, prixProduit: 88.8 })) } });
+  verifie("17. source à l'année (1 × 88,80, rabais 1 × −12) : 12 × −1", r48.ok && r48.total === 76.8, r48);
+  const negatif = reconstruire(args(-12));
+  verifie("17. total négatif : refusé en clair", !negatif.ok && /négatif/.test(negatif.manques[0]), negatif);
 }
 
 console.log(echecs ? `\n${echecs} échec(s)` : "\ntous les cas passent");

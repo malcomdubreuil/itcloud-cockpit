@@ -13,6 +13,8 @@ import { compagniePourRealm, type Compagnie } from "@/infrastructure/quickbooks/
 import { markServicesBilled } from "./actions";
 import { qbInvoiceUrl } from "@/infrastructure/quickbooks/duplicate";
 import {
+  estCoteRevendeur,
+  lireRabaisLignes,
   reconstruire,
   trierLignesTexte,
   uniteDuService,
@@ -374,33 +376,10 @@ async function chargerGroupe(
   // … ») : chaque ligne négative garde son nom, son taux et la ligne de
   // produit qu'elle suivait.
   const rabaisLignes = (() => {
-    type L = { DetailType?: string; Amount?: number; Description?: string; SalesItemLineDetail?: { ItemRef?: { name?: string }; UnitPrice?: number; Qty?: number } };
-    const lignes = (src?.Line ?? []) as L[];
-    let precedent: string | null = null;
-    const entrees: { nom: string; description: string; taux: number; montant: number; texteProduit: string }[] = [];
-    for (const l of lignes) {
-      if (l.DetailType !== "SalesItemLineDetail") continue;
-      const nom = (l.SalesItemLineDetail?.ItemRef?.name ?? "").split(":").pop() ?? "";
-      const negatif = typeof l.Amount === "number" && l.Amount < 0;
-      if (negatif || /rabais/i.test(nom)) {
-        const u = l.SalesItemLineDetail?.UnitPrice;
-        const taux =
-          typeof u === "number" && u < 0
-            ? u
-            : negatif && l.SalesItemLineDetail?.Qty
-              ? (l.Amount as number) / l.SalesItemLineDetail.Qty
-              : 0;
-        const description = (l.Description ?? "").trim();
-        if (precedent && (nom || description) && taux < 0) {
-          entrees.push({ nom, description, taux, montant: Math.abs(l.Amount ?? 0), texteProduit: precedent });
-        }
-        continue;
-      }
-      precedent = (l.Description ?? "").trim() || nom;
-    }
+    const entrees = lireRabaisLignes((src?.Line ?? []) as Parameters<typeof lireRabaisLignes>[0]);
     if (!entrees.length) return { valeur: undefined, manques: [] as string[], global: undefined };
     const manques: string[] = [];
-    const valeur: { article: Ref; taux: number; texteProduit: string }[] = [];
+    const valeur: NonNullable<FactureSource["rabaisLignes"]> = [];
     // Ce qui ne trouve pas d'article devient une remise globale du même
     // montant plutôt qu'un refus.
     let montantGlobal = 0;
@@ -416,11 +395,6 @@ async function chargerGroupe(
     const cloud = division === "ITCLOUD"
       ? items.find((i) => normaliser(feuille(i.FullyQualifiedName ?? i.Name)) === "rabais revendeur cloud")
       : undefined;
-    const estCoteRevendeur = (e: { nom: string; description: string }) => {
-      const n = normaliser(e.nom);
-      if (n === "rr" || n === "rabais revendeur web" || n === "rabais revendeur cloud") return true;
-      return /rabais\s+(pour\s+les?\s+)?revendeur/i.test(e.description) && !/temps|mat[ée]riel/i.test(`${e.nom} ${e.description}`);
-    };
     for (const e of entrees) {
       // L'ancienne compagnie facturait tout par l'article générique « Ventes »
       // avec une description tapée à la main (« Rabais fidélité… ») : ce n'est
@@ -443,7 +417,7 @@ async function chargerGroupe(
         }
         continue;
       }
-      valeur.push({ article: { id: cible.Id, nom: cible.FullyQualifiedName ?? cible.Name }, taux: e.taux, texteProduit: e.texteProduit });
+      valeur.push({ article: { id: cible.Id, nom: cible.FullyQualifiedName ?? cible.Name }, taux: e.taux, texteProduit: e.texteProduit, prixProduit: e.prixProduit });
     }
     const global = montantGlobal > 0 ? { libelle: libelleGlobal, montant: Math.round(montantGlobal * 100) / 100 } : undefined;
     return { valeur: valeur.length ? valeur : undefined, manques, global };
