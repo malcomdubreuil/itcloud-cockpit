@@ -9,7 +9,7 @@ import {
   texteEngagement,
   trierLignesTexte,
   type Correspondances,
-  type ServiceAFacturer, lireRabaisLignes } from "@/infrastructure/quickbooks/reconstruire";
+  type ServiceAFacturer, lireRabaisLignes, creditsPonctuels } from "@/infrastructure/quickbooks/reconstruire";
 
 let echecs = 0;
 function verifie(nom: string, condition: boolean, detail?: unknown) {
@@ -392,6 +392,25 @@ verifie("7. fin le 29 février", texteEngagement(new Date("2028-02-29T00:00:00Z"
   verifie("17. source à l'année (1 × 88,80, rabais 1 × −12) : 12 × −1", r48.ok && r48.total === 76.8, r48);
   const negatif = reconstruire(args(-12));
   verifie("17. total négatif : refusé en clair", !negatif.ok && /négatif/.test(negatif.manques[0]), negatif);
+}
+
+// ── 18. Un crédit ponctuel ne se recopie jamais ; le rabais à côté, oui.
+{
+  const l = (nom: string, Description: string, Qty: number, UnitPrice: number) => ({ DetailType: "SalesItemLineDetail", Description, Amount: Math.round(Qty * UnitPrice * 100) / 100, SalesItemLineDetail: { ItemRef: { name: nom }, Qty, UnitPrice } });
+  const lignes = [
+    l("Microsoft 365:M365 Business Premium P1Y-A", "M365 Business Premium P1Y-A", 4.6, 31.8),
+    l("Microsoft 365:M365 Business Std P1Y-A", "Crédit M365 Business Std P1Y-A déjà payé", 4.6, -20),
+    l("Rabais revendeur cloud", "Rabais revendeur cloud", 4.6, -1),
+  ];
+  const lus = lireRabaisLignes(lignes);
+  verifie("18. seul le rabais de 1 $ est repris", lus.length === 1 && lus[0].taux === -1, lus);
+  verifie("18. le crédit est compté à part", creditsPonctuels(lignes).nombre === 1 && creditsPonctuels(lignes).montant === 92, creditsPonctuels(lignes));
+  const sansMot = [l("Ventes", "Gestion DNS", 12, 2), l("Ventes", "M365 Business Std P1Y-A", 1.55, -19)];
+  verifie("18. crédit sans le mot « crédit » : écarté aussi", lireRabaisLignes(sansMot).length === 0 && creditsPonctuels(sansMot).nombre === 1);
+  const special = [l("Réservation nom de domaine", "Réservation nom de domaine", 1, 24.99), l("Réservation nom de domaine", "Rabais spécial", 1, -4.99)];
+  verifie("18. « Rabais spécial » reste recopié", lireRabaisLignes(special)[0]?.taux === -4.99 && creditsPonctuels(special).nombre === 0);
+  const r = reconstruire({ services: [svc({ id: "a" })], correspondances: corr(), source: { ...source, credits: { nombre: 6, montant: 552 } }, txnDate: "2027-03-01", docNumber: "GI-2027-900", unite: "year" });
+  verifie("18. l'aperçu le dit", r.ok && r.avertissements.some((a) => /6 crédits .*552\.00.* non recopiés/.test(a)), r);
 }
 
 console.log(echecs ? `\n${echecs} échec(s)` : "\ntous les cas passent");

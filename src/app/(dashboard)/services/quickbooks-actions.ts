@@ -13,6 +13,7 @@ import { compagniePourRealm, type Compagnie } from "@/infrastructure/quickbooks/
 import { markServicesBilled } from "./actions";
 import { qbInvoiceUrl } from "@/infrastructure/quickbooks/duplicate";
 import {
+  creditsPonctuels,
   estCoteRevendeur,
   lireRabaisLignes,
   reconstruire,
@@ -475,6 +476,7 @@ async function chargerGroupe(
         rabais: rabais ?? rabaisLignes.global,
         rabaisLignes: rabaisLignes.valeur,
         courriels,
+        credits: creditsPonctuels((src?.Line ?? []) as Parameters<typeof creditsPonctuels>[0]),
       },
       unite: servicesAFacturer.every((x) => uniteDuService(x) === "month") ? "month" : "year",
     },

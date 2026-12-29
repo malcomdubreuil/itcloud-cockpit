@@ -101,6 +101,8 @@ export type FactureSource = {
    *  licence. Chaque courriel est reporté au bout de la ligne du même produit,
    *  dans l'ordre ; rien n'est inventé quand la source n'en avait pas. */
   courriels?: { texte: string; courriel: string }[];
+  /** Les crédits ponctuels de la source, qu'on ne recopie pas. */
+  credits?: { nombre: number; montant: number };
 };
 
 export type LigneApercu = {
@@ -437,6 +439,11 @@ export function reconstruire(args: {
   const restants = [...courrielsParProduit.values()].flat();
   if (restants.length) avertissements.push(`courriel(s) de la source sans licence correspondante : ${restants.join(", ")}`);
 
+  if (source.credits?.nombre) {
+    const { nombre, montant } = source.credits;
+    avertissements.push(`${nombre} crédit${nombre > 1 ? "s" : ""} de la facture modèle (${montant.toFixed(2)} $) non recopié${nombre > 1 ? "s" : ""} : un crédit ne se donne qu'une fois`);
+  }
+
   // 3 bis. Le rabais (revendeur), en dernier : en pourcentage du nouveau
   //        sous-total quand la source le calculait ainsi, sinon le même
   //        montant. QuickBooks le déduit avant taxes.
@@ -513,7 +520,7 @@ export type RabaisSource = { nom: string; description: string; taux: number; mon
  *
  *  La même cote a aussi été saisie à l'envers, « −12 × 1 $ » (2026-0788) :
  *  c'est le même rabais. Les autres lignes à quantité négative restent de
- *  côté — ce sont surtout des crédits ponctuels (« déjà payé »). */
+ *  côté, comme les crédits ponctuels — voir `estRabais`. */
 export function lireRabaisLignes(lignes: LigneSource[]): RabaisSource[] {
   let produit: { texte: string; qte: number; prix?: number } | null = null;
   const entrees: RabaisSource[] = [];
@@ -527,6 +534,7 @@ export function lireRabaisLignes(lignes: LigneSource[]): RabaisSource[] {
       continue;
     }
     if (!produit || !(nom || description) || montant >= 0) continue;
+    if (!estRabais({ nom, description })) continue;
     const qte = l.SalesItemLineDetail?.Qty ?? 1;
     if (qte === 0 || (qte < 0 && !estCoteRevendeur({ nom, description }))) continue;
     const parts = qte === 1 && produit.qte > 1 ? produit.qte : Math.abs(qte);
@@ -534,6 +542,30 @@ export function lireRabaisLignes(lignes: LigneSource[]): RabaisSource[] {
     if (taux < 0) entrees.push({ nom, description, taux, montant: Math.abs(montant), texteProduit: produit.texte, prixProduit: produit.prix });
   }
   return entrees;
+}
+
+/** Un rabais se reconduit d'une année à l'autre ; un crédit, jamais. Quand un
+ *  client change de licence en cours de route, la facture lui rembourse
+ *  l'ancienne (« Crédit M365 Business Std déjà payé », 4,6 × −20 $) : recopié
+ *  au renouvellement, ça devenait 12 × −20 $ par licence — 1 440 $ perdus chez
+ *  Bellemare (GI-2026-082, vu le 2026-12-28).
+ *
+ *  Sur toutes les factures des deux compagnies, un crédit porte le nom du
+ *  produit remboursé, souvent sans le mot « crédit » ; un rabais dit toujours
+ *  « rabais » (ou « RR »). On ne recopie donc que ce qui se nomme ainsi. */
+export function estRabais(e: { nom: string; description: string }): boolean {
+  if (/cr[ée]dit|d[ée]j[àa]\s+(pay|factur)/i.test(e.description)) return false;
+  return /^rr$/i.test(e.nom.trim()) || /rabais|remise|escompte/i.test(`${e.nom} ${e.description}`);
+}
+
+/** Les crédits ponctuels de la source, laissés de côté : pour le dire dans
+ *  l'aperçu plutôt que de les faire disparaître en silence. */
+export function creditsPonctuels(lignes: LigneSource[]): { nombre: number; montant: number } {
+  const credits = lignes.filter(
+    (l) => l.DetailType === "SalesItemLineDetail" && (l.Amount ?? 0) < 0
+      && !estRabais({ nom: (l.SalesItemLineDetail?.ItemRef?.name ?? "").split(":").pop() ?? "", description: l.Description ?? "" }),
+  );
+  return { nombre: credits.length, montant: arrondi(credits.reduce((t, l) => t - (l.Amount ?? 0), 0)) };
 }
 
 /** La cote du revendeur, sous tous les noms qu'elle a portés : l'article
