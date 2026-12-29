@@ -282,6 +282,34 @@ async function applyPrice(
   return { updated };
 }
 
+/** Met un produit en favori, ou l'en retire. La liste est commune à tous. */
+export async function setProduitFavori(productId: string, favori: boolean) {
+  const session = await auth();
+  if (!session?.user) throw new Error("Non authentifié");
+  assertCan(session.user, "products:write");
+
+  const product = await prisma.product.findUniqueOrThrow({
+    where: { id: productId },
+    select: { id: true, tenantId: true, favori: true },
+  });
+  if (product.tenantId !== session.user.tenantId) throw new Error("Introuvable");
+  if (product.favori === favori) return;
+
+  await prisma.product.update({ where: { id: productId }, data: { favori } });
+
+  await audit({
+    tenantId: session.user.tenantId,
+    userId: session.user.id,
+    action: "product.toggle_favori",
+    entityType: "Product",
+    entityId: product.id,
+    before: { favori: product.favori },
+    after: { favori },
+  });
+
+  revalidatePath("/produits");
+}
+
 export async function toggleProductActive(productId: string, active: boolean) {
   const session = await auth();
   if (!session?.user) throw new Error("Non authentifié");

@@ -2,13 +2,14 @@ import { Fragment } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { ChevronLeft, ChevronRight, PackageSearch } from "lucide-react";
+import { ChevronLeft, ChevronRight, PackageSearch, Star } from "lucide-react";
 import { auth } from "@/auth";
 import { prisma } from "@/infrastructure/db/prisma";
 import { filtreMots } from "@/lib/recherche";
 import { currentDivision } from "@/lib/division";
 import { NouveauProduit } from "@/components/nouveau-produit";
 import { ProductActiveToggle } from "@/components/product-active-toggle";
+import { ProduitFavori } from "@/components/produit-favori";
 import { MoneyInput } from "@/components/money-input";
 import {
   updateProductSuggestedMonthly,
@@ -74,6 +75,7 @@ export default async function ProduitsPage({
 
   const { q = "", groupe = "", vue = "actifs", page: pageRaw } = await searchParams;
   const showCatalog = vue === "catalogue";
+  const showFavoris = vue === "favoris";
   const page = Math.max(1, parseInt(pageRaw ?? "1") || 1);
 
   // Division active : le catalogue ITCloud (4 000+ produits) n'a rien a faire
@@ -84,7 +86,12 @@ export default async function ProduitsPage({
     tenantId,
     deletedAt: null,
     division,
-    ...(showCatalog ? {} : { active: true }),
+    // Un favori s'affiche même inactif : il a été choisi à la main.
+    ...(showFavoris
+      ? { favori: true }
+      : showCatalog
+        ? {}
+        : { active: true }),
     ...filtreMots(q, (m) => ({ name: { contains: m } })),
     ...(groupe ? { group: groupe } : {}),
   };
@@ -92,11 +99,12 @@ export default async function ProduitsPage({
   // L'ordre ne peut pas venir de la base : elle classe « 100Go » avant
   // « 10Go ». On classe donc tous les noms ici (par groupe, puis par
   // grosseur), et on ne charge le détail que de la page affichée.
-  const [tous, activeCount, catalogCount, groupsRaw] =
+  const [tous, activeCount, catalogCount, favorisCount, groupsRaw] =
     await Promise.all([
       prisma.product.findMany({ where, select: { id: true, name: true, group: true } }),
       prisma.product.count({ where: { tenantId, deletedAt: null, division, active: true } }),
       prisma.product.count({ where: { tenantId, deletedAt: null, division } }),
+      prisma.product.count({ where: { tenantId, deletedAt: null, division, favori: true } }),
       prisma.product.findMany({
         where: { tenantId, deletedAt: null, division },
         select: { group: true },
@@ -113,6 +121,7 @@ export default async function ProduitsPage({
     select: {
       id: true, name: true, group: true, billingCycle: true,
       msrp: true, partnerCost: true, suggestedPrice: true, priceManual: true, active: true,
+      favori: true,
       _count: { select: { services: { where: { status: "ACTIF" } } } },
     },
   });
@@ -153,10 +162,19 @@ export default async function ProduitsPage({
             href={buildUrl({ vue: "actifs", page: "" })}
             className={cn(
               "rounded px-3 py-1.5 text-sm font-medium",
-              !showCatalog ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground",
+              !showCatalog && !showFavoris ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground",
             )}
           >
             Mes produits ({activeCount})
+          </Link>
+          <Link
+            href={buildUrl({ vue: "favoris", page: "" })}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-sm font-medium",
+              showFavoris ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <Star className="h-3.5 w-3.5" /> Favoris ({favorisCount})
           </Link>
           <Link
             href={buildUrl({ vue: "catalogue", page: "" })}
@@ -196,7 +214,9 @@ export default async function ProduitsPage({
           <CardContent className="flex flex-col items-center gap-2 py-16 text-center">
             <PackageSearch className="h-8 w-8 text-muted-foreground" />
             <p className="text-sm text-muted-foreground">
-              Aucun produit ne correspond à ces filtres.
+              {showFavoris && favorisCount === 0
+                ? "Aucun favori pour l'instant. Clique sur l'étoile devant un produit pour l'ajouter ici."
+                : "Aucun produit ne correspond à ces filtres."}
             </p>
           </CardContent>
         </Card>
@@ -248,13 +268,16 @@ export default async function ProduitsPage({
                       )}
                       <tr className={cn("border-b last:border-b-0 hover:bg-muted/40", !p.active && "opacity-60")}>
                         <td className="max-w-[26rem] px-3 py-1">
-                          <Link
-                            href={`/produits/${p.id}`}
-                            className="block truncate font-medium hover:underline"
-                            title={`${p.name} — voir les clients qui utilisent ce produit`}
-                          >
-                            {p.name}
-                          </Link>
+                          <div className="flex items-center gap-1">
+                            <ProduitFavori productId={p.id} nom={p.name} favori={p.favori} />
+                            <Link
+                              href={`/produits/${p.id}`}
+                              className="block min-w-0 truncate font-medium hover:underline"
+                              title={`${p.name} — voir les clients qui utilisent ce produit`}
+                            >
+                              {p.name}
+                            </Link>
+                          </div>
                         </td>
                         <td className="whitespace-nowrap px-2 py-1 text-xs text-muted-foreground">
                           {CYCLE_LABEL[p.billingCycle]}

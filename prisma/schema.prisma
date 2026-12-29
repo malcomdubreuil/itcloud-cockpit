@@ -357,6 +357,9 @@ model Product {
   // produit reste stocké AU CYCLE ; seule la présentation change.
   factureAuMois  Boolean      @default(false)
   active         Boolean      @default(true)
+  // Étoile dans la liste des produits : une seule liste de favoris, commune à
+  // tout le monde (2026-12-29).
+  favori         Boolean      @default(false)
   deletedAt      DateTime?
 
   tenant   Tenant   @relation(fields: [tenantId], references: [id])
