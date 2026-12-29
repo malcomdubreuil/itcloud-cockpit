@@ -28,7 +28,9 @@ import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = { title: "Produits" };
 
-const PAGE_SIZE = 50;
+// Favoris et « Mes produits » tiennent sur une seule page (2026-12-29). Le
+// catalogue complet, lui, a plus de 4 000 lignes modifiables : il reste coupé.
+const PAGE_CATALOGUE = 100;
 
 const CYCLE_LABEL: Record<string, string> = {
   MENSUEL: "Mensuel",
@@ -130,7 +132,9 @@ export default async function ProduitsPage({
 
   tous.sort(comparerProduits);
   const total = tous.length;
-  const idsPage = tous.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map((p) => p.id);
+  const parPage = showCatalog ? PAGE_CATALOGUE : Math.max(1, total);
+  const debut = showCatalog ? (page - 1) * parPage : 0;
+  const idsPage = tous.slice(debut, debut + parPage).map((p) => p.id);
   const details = await prisma.product.findMany({
     where: { id: { in: idsPage } },
     select: {
@@ -144,7 +148,7 @@ export default async function ProduitsPage({
   const products = idsPage.map((id) => parId.get(id)).filter((p): p is (typeof details)[number] => !!p);
 
   const groupNames = groupsRaw.map((g) => g.group).filter(Boolean) as string[];
-  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const pageCount = Math.max(1, Math.ceil(total / parPage));
 
   const buildUrl = (overrides: Record<string, string>) => {
     const params = new URLSearchParams();

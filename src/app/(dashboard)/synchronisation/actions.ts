@@ -5,6 +5,7 @@ import { auth } from "@/auth";
 import { assertCan } from "@/application/policies/can";
 import { prisma } from "@/infrastructure/db/prisma";
 import { ITCloudClient } from "@/infrastructure/itcloud/ITCloudClient";
+import { nomCanonique } from "@/lib/ordre-produits";
 
 // Aperçu (dry run) de la synchronisation ITCloud → ERP. LECTURE SEULE : ne
 // modifie rien, calcule seulement ce qui CHANGERAIT. Le rapprochement se fait
@@ -487,7 +488,7 @@ export async function applyItcloudSync(): Promise<SyncApplyResult> {
 
     for (const [key, a] of newKeys) {
       const clientId = clientByCode.get(a.clientCode);
-      const product = productByKey.get(`${a.product}|${a.cycle}`);
+      const product = productByKey.get(`${nomCanonique(a.product)}|${a.cycle}`);
       if (!clientId || !product) {
         skippedNew++;
         continue;

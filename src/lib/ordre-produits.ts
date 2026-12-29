@@ -28,3 +28,13 @@ export function comparerProduits(a: Produit, b: Produit): number {
   if ((ta === null) !== (tb === null)) return ta === null ? 1 : -1;
   return collator.compare(a.name, b.name);
 }
+
+/** ITCloud vend les mêmes backups sous deux noms : « 100Go » et « 100GB »,
+ *  « Compte Sup. BEL » et « Additional Account ». L'ERP n'en garde qu'un
+ *  (groupe « Backup en ligne », 2026-12-29) ; sans cette traduction, la
+ *  synchronisation ne reconnaîtrait pas un nouveau service vendu en « GB ». */
+export function nomCanonique(nomItcloud: string): string {
+  const nom = nomItcloud.trim();
+  if (nom === "Additional Account") return "Compte Sup. BEL";
+  return nom.replace(/^(\d+) ?GB$/i, "$1Go");
+}
