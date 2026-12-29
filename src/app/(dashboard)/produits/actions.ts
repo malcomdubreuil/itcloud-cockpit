@@ -5,6 +5,8 @@ import { auth } from "@/auth";
 import { assertCan } from "@/application/policies/can";
 import { prisma } from "@/infrastructure/db/prisma";
 import { audit } from "@/infrastructure/db/audit";
+import { servicesDeDomaine } from "@/infrastructure/db/cout-domaines";
+import { estNomDeDomaine } from "@/lib/domaine";
 
 const CYCLE_MONTHS: Record<string, number> = {
   MENSUEL: 1,
@@ -102,11 +104,22 @@ export async function updateProductCost(productId: string, cost: number) {
 
   const product = await prisma.product.findUniqueOrThrow({
     where: { id: productId },
-    select: { id: true, tenantId: true, partnerCost: true },
+    select: { id: true, tenantId: true, name: true, partnerCost: true },
   });
   if (product.tenantId !== session.user.tenantId) throw new Error("Introuvable");
 
   const value = cost.toFixed(4);
+  // Noms de domaine : ce coûtant ne vaut que pour les types qui n'ont pas leur
+  // propre prix dans la page Coûts. Les autres gardent le leur.
+  let gardes: string[] = [];
+  if (estNomDeDomaine(product.name)) {
+    const [services, prix] = await Promise.all([
+      servicesDeDomaine(session.user.tenantId),
+      prisma.domainCost.findMany({ where: { tenantId: session.user.tenantId }, select: { extension: true } }),
+    ]);
+    const connues = new Set(prix.map((p) => p.extension));
+    gardes = services.filter((s) => connues.has(s.extension)).map((s) => s.id);
+  }
   await prisma.$transaction([
     prisma.product.update({
       where: { id: productId },
@@ -115,7 +128,7 @@ export async function updateProductCost(productId: string, cost: number) {
     }),
     // les services de ce produit reprennent le nouveau coût (marges à jour)
     prisma.clientService.updateMany({
-      where: { productId, tenantId: session.user.tenantId },
+      where: { productId, tenantId: session.user.tenantId, id: { notIn: gardes } },
       data: { unitCost: value },
     }),
   ]);

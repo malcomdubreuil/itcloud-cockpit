@@ -5,11 +5,12 @@ import { auth } from "@/auth";
 import { assertCan } from "@/application/policies/can";
 import { prisma } from "@/infrastructure/db/prisma";
 import { currentDivision, divisionLabel, serviceDivisionFilter } from "@/lib/division";
-import { domaineDeService, domainePrincipal, normaliserDomaine } from "@/lib/domaine";
+import { domaineDeService, domainePrincipal, estNomDeDomaine, normaliserDomaine } from "@/lib/domaine";
 import { prixSuggere } from "@/lib/prix";
 import { getConnections, nomDeCompagnie } from "@/infrastructure/quickbooks/store";
 import { cleDeGroupe, type MotifGroupe } from "@/lib/groupe-facturation";
 import { audit } from "@/infrastructure/db/audit";
+import { coutDuService } from "@/infrastructure/db/cout-domaines";
 
 // Prix de vente par client : chaque ClientService porte son unitPrice
 // (par unité, par cycle de facturation). L'édition trace un ServiceChange
@@ -150,7 +151,11 @@ export async function updateServiceDomain(serviceId: string, value: string) {
 
   const service = await prisma.clientService.findUniqueOrThrow({
     where: { id: serviceId },
-    select: { id: true, tenantId: true, domainId: true, domain: { select: { name: true, principal: true } } },
+    select: {
+      id: true, tenantId: true, domainId: true, unitCost: true,
+      domain: { select: { name: true, principal: true } },
+      product: { select: { name: true, partnerCost: true } },
+    },
   });
   if (service.tenantId !== tenantId) throw new Error("Introuvable");
 
@@ -162,6 +167,10 @@ export async function updateServiceDomain(serviceId: string, value: string) {
     throw new Error("Ça ne ressemble pas à un domaine (il manque le point).");
   }
   if (nom === (service.domain?.name ?? "")) return;
+  // Passer d'un .com à un .ca change ce que le nom de domaine coûte.
+  const unitCost = estNomDeDomaine(service.product.name)
+    ? await coutDuService(tenantId, service.product, nom)
+    : null;
 
   const domainId = nom
     ? (
@@ -175,7 +184,10 @@ export async function updateServiceDomain(serviceId: string, value: string) {
     : null;
 
   await prisma.$transaction([
-    prisma.clientService.update({ where: { id: serviceId }, data: { domainId } }),
+    prisma.clientService.update({
+      where: { id: serviceId },
+      data: { domainId, ...(unitCost === null ? {} : { unitCost }) },
+    }),
     prisma.serviceChange.create({
       data: {
         tenantId,
@@ -851,7 +863,8 @@ export async function addServiceToClient(
       matchKey,
       quantity,
       unitPrice: unitPrice.toFixed(4),
-      unitCost: product.partnerCost.toString(),
+      // Un nom de domaine coûte selon sa fin (.com, .ca…).
+      unitCost: await coutDuService(tenantId, product, nomDomaine),
       renewalDate,
       status: "ACTIF",
       billingMode: "INDIRECT",

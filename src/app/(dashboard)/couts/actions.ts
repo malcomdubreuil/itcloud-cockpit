@@ -4,6 +4,8 @@ import { revalidatePath } from "next/cache";
 import { auth } from "@/auth";
 import { assertCan } from "@/application/policies/can";
 import { prisma } from "@/infrastructure/db/prisma";
+import { audit } from "@/infrastructure/db/audit";
+import { servicesDeDomaine } from "@/infrastructure/db/cout-domaines";
 import { currentDivision } from "@/lib/division";
 
 // Coûts fixes d'exploitation : un montant global que Keven paie et revend
@@ -90,4 +92,43 @@ export async function deleteFixedCost(id: string): Promise<void> {
   await prisma.fixedCost.update({ where: { id }, data: { deletedAt: new Date() } });
   revalidatePath("/couts");
   revalidatePath("/dashboard");
+}
+
+/** Prix payé par année pour un type de nom de domaine. Tous les services de ce
+ *  type prennent ce coût. */
+export async function setCoutExtension(extension: string, prix: number): Promise<void> {
+  const session = await auth();
+  if (!session?.user) throw new Error("Non authentifié");
+  assertCan(session.user, "services:write");
+  const tenantId = session.user.tenantId;
+  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)*$/.test(extension) || extension.length > 63) {
+    throw new Error("Type de domaine invalide");
+  }
+  if (!Number.isFinite(prix) || prix < 0) throw new Error("Prix invalide");
+
+  const prixAnnuel = prix.toFixed(4);
+  const cle = { tenantId_extension: { tenantId, extension } };
+  const avant = await prisma.domainCost.findUnique({ where: cle, select: { prixAnnuel: true } });
+  const ids = (await servicesDeDomaine(tenantId)).filter((s) => s.extension === extension).map((s) => s.id);
+
+  await prisma.$transaction([
+    prisma.domainCost.upsert({
+      where: cle,
+      create: { tenantId, extension, prixAnnuel, note: "Saisi à la main" },
+      update: { prixAnnuel, note: "Saisi à la main" },
+    }),
+    prisma.clientService.updateMany({ where: { id: { in: ids } }, data: { unitCost: prixAnnuel } }),
+  ]);
+  await audit({
+    tenantId,
+    userId: session.user.id,
+    action: "domain_cost.update",
+    entityType: "DomainCost",
+    entityId: extension,
+    before: { prixAnnuel: avant?.prixAnnuel.toString() ?? null },
+    after: { prixAnnuel, services: ids.length },
+  });
+  revalidatePath("/couts");
+  revalidatePath("/dashboard");
+  revalidatePath("/produits");
 }

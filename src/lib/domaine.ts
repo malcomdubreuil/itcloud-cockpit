@@ -76,3 +76,20 @@ export function normaliserDomaine(saisie: string): string {
     .split("?")[0]
     .trim();
 }
+
+/** Le produit « Réservation nom de domaine ». */
+export function estNomDeDomaine(nomProduit: string): boolean {
+  return /nom de domaine/i.test(nomProduit);
+}
+
+// Terminaisons en deux morceaux, vendues à leur propre prix : « qc.ca » n'est
+// pas un « .ca ».
+const DOUBLES = /(?:^|\.)((?:ab|bc|mb|nb|nf|nl|ns|nt|nu|on|pe|qc|sk|yk)\.ca|(?:co|org|me)\.uk|(?:com|net|org)\.au|co\.nz)$/;
+
+/** La fin d'un nom de domaine, sans le point : « god-info.com » → « com »,
+ *  « demersbicycle.qc.ca » → « qc.ca ». Vide si ce n'est pas un domaine. */
+export function extensionDe(domaine: string | null | undefined): string {
+  const d = normaliserDomaine(domaine ?? "").replace(/\.+$/, "");
+  if (!d.includes(".")) return "";
+  return DOUBLES.exec(d)?.[1] ?? d.slice(d.lastIndexOf(".") + 1);
+}

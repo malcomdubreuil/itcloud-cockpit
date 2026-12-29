@@ -28,6 +28,7 @@ model Tenant {
   products           Product[]
   apiCredentials     ApiCredential[]
   fixedCosts         FixedCost[]
+  domainCosts        DomainCost[]
   recurringTasks     RecurringTask[]
   mailingContacts    MailingContact[]
   mailingCampaigns   MailingCampaign[]
@@ -719,6 +720,24 @@ model FixedCost {
 
   @@index([tenantId, division])
   @@index([tenantId, productId])
+}
+
+// Prix payé par année pour un type de nom de domaine (« com », « ca »,
+// « qc.ca »…), chez GoDaddy ou Funio. Recopié dans unitCost des services —
+// voir infrastructure/db/cout-domaines.
+model DomainCost {
+  id         String  @id @default(uuid())
+  tenantId   String
+  extension  String  @db.VarChar(63) // sans le point du début
+  prixAnnuel Decimal @db.Decimal(12, 4)
+  note       String? // d'où vient le prix
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  @@unique([tenantId, extension])
 }
 
 // ─────────────────────── Tâches récurrentes (3e division) ───────────────────
