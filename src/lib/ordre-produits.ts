@@ -29,12 +29,20 @@ export function comparerProduits(a: Produit, b: Produit): number {
   return collator.compare(a.name, b.name);
 }
 
-/** ITCloud vend les mêmes backups sous deux noms : « 100Go » et « 100GB »,
- *  « Compte Sup. BEL » et « Additional Account ». L'ERP n'en garde qu'un
- *  (groupe « Backup en ligne », 2026-12-29) ; sans cette traduction, la
- *  synchronisation ne reconnaîtrait pas un nouveau service vendu en « GB ». */
+// ITCloud vend les mêmes produits sous deux noms. L'ERP n'en garde qu'un
+// (2026-12-29) ; sans cette traduction, la synchronisation ne reconnaîtrait
+// pas un nouveau service vendu sous l'autre nom.
+const MEME_PRODUIT: Record<string, string> = {
+  "Additional Account": "Compte Sup. BEL",
+  "Microsoft 365 Backup | Total Protection (Mailbox+OneDrive(ODFB)+Teams+Sharepoint)":
+    "Microsoft 365 Backup | Total Protection (Mailbox + OneDrive(ODFB) + Teams + Sharepoint) + M365 Protect",
+  "Microsoft 365 Business Standard": "M365 Business Std P1Y-A",
+  "Microsoft 365 Business Standard P1M": "M365 Business Std P1M",
+  "Microsoft 365 Business Standard with Copilot P1Y-A": "M365 Business Std with Copilot P1Y-A",
+};
+
+/** Le nom gardé dans l'ERP pour un produit d'ITCloud (« 100GB » → « 100Go »). */
 export function nomCanonique(nomItcloud: string): string {
   const nom = nomItcloud.trim();
-  if (nom === "Additional Account") return "Compte Sup. BEL";
-  return nom.replace(/^(\d+) ?GB$/i, "$1Go");
+  return MEME_PRODUIT[nom] ?? nom.replace(/^(\d+) ?GB$/i, "$1Go");
 }
