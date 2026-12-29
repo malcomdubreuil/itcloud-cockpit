@@ -97,11 +97,10 @@ export function lireMontant(
   return { montant, heures: null };
 }
 
-/** Un forfait web (« Forfait Site web », « MAJ Site Web », « Fiche
- *  google »…) se facture dans les tâches, mais c'est un revenu d'hébergement :
- *  il compte au tableau de bord Hébergement (2026-12-29). Reconnu à son titre —
- *  « site web » ou « fiche Google » —, sans case à cocher de plus. */
-export function estForfaitWeb(titre: string): boolean {
+/** Le titre ressemble à un forfait web (« Forfait Site web », « Fiche
+ *  Google »…) : la case « Hébergement » se coche alors d'avance à la création.
+ *  C'est la case qui décide, pas le titre. */
+export function ressembleForfaitWeb(titre: string): boolean {
   return /\b(sites?[\s-]+web|fiches?[\s-]+google)\b/i.test(titre);
 }
 

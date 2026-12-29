@@ -87,6 +87,7 @@ export async function createTask(formData: FormData): Promise<void> {
   const dueRaw = String(formData.get("nextDueDate") ?? "").trim();
   const qb = String(formData.get("lastQbInvoiceNo") ?? "").trim().slice(0, 100);
   const notes = String(formData.get("notes") ?? "").trim().slice(0, 2000);
+  const hebergement = formData.get("hebergement") === "on";
 
   // Le client est FACULTATIF : toutes les tâches récurrentes ne se rattachent
   // pas à quelqu'un (veille, entretien interne, abonnement mutualisé).
@@ -117,6 +118,7 @@ export async function createTask(formData: FormData): Promise<void> {
       nextDueDate: dueRaw ? parseIsoDate(dueRaw) : null,
       lastQbInvoiceNo: qb || null,
       notes: notes || null,
+      hebergement,
     },
     select: { id: true },
   });
@@ -127,9 +129,25 @@ export async function createTask(formData: FormData): Promise<void> {
     action: "task.create",
     entityType: "RecurringTask",
     entityId: created.id,
-    after: { title, price, periodDays, qboCustomerId: qboCustomerId || null, clientNom: clientNom || null },
+    after: { title, price, periodDays, qboCustomerId: qboCustomerId || null, clientNom: clientNom || null, hebergement },
   });
 
+  revalidatePath("/taches");
+}
+
+/** Compte (ou non) la tâche dans le tableau de bord de l'hébergement. */
+export async function setTaskHebergement(taskId: string, hebergement: boolean): Promise<void> {
+  const user = await requireUser();
+  const task = await loadTask(taskId, user.tenantId);
+  await prisma.recurringTask.update({ where: { id: task.id }, data: { hebergement } });
+  await audit({
+    tenantId: user.tenantId,
+    userId: user.id,
+    action: "task.set_hebergement",
+    entityType: "RecurringTask",
+    entityId: task.id,
+    after: { hebergement },
+  });
   revalidatePath("/taches");
 }
 

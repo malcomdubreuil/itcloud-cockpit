@@ -744,6 +744,9 @@ model RecurringTask {
   lastQbInvoiceRealm String?
   lastBilledAt       DateTime?
   notes              String?   @db.Text
+  // Case cochée = compte dans le tableau de bord Hébergement (forfait de site
+  // web, fiche Google…), tout en se facturant ici (2026-12-29).
+  hebergement        Boolean   @default(false)
 
   active    Boolean   @default(true)
   deletedAt DateTime?

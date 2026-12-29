@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { auth } from "@/auth";
 import { prisma } from "@/infrastructure/db/prisma";
 import { coteDuService, coteMensuelle } from "@/lib/cote-revendeur";
-import { estForfaitWeb, forfaitParMois, yearlyRevenue } from "@/lib/taches";
+import { forfaitParMois, yearlyRevenue } from "@/lib/taches";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
 export const metadata: Metadata = { title: "Dashboard total" };
@@ -56,7 +56,7 @@ export default async function TotalPage() {
     prisma.recurringTask.findMany({
       where: { tenantId, deletedAt: null, active: true },
       select: {
-        id: true, title: true, price: true, periodDays: true, clientNom: true,
+        id: true, title: true, price: true, periodDays: true, clientNom: true, hebergement: true,
         client: { select: { companyName: true } },
         qboCustomer: { select: { displayName: true } },
       },
@@ -106,7 +106,7 @@ export default async function TotalPage() {
   }
 
   // ── Tâches récurrentes ────────────────────────────────────────────────
-  // Un forfait web compte dans l'Hébergement, comme au Dashboard de
+  // Une tâche cochée « Hébergement » compte dans l'Hébergement, comme au Dashboard de
   // cette division : il ne doit donc pas compter ici une deuxième fois.
   let ventesTaches = 0;
   let nbTaches = 0;
@@ -115,7 +115,7 @@ export default async function TotalPage() {
   let clientsForfaits = 0;
   const periodeDeTache = new Map<string, number>();
   for (const t of taches) {
-    const forfait = estForfaitWeb(t.title);
+    const forfait = t.hebergement;
     const parMois = forfait
       ? forfaitParMois(Number(t.price), t.periodDays)
       : yearlyRevenue(Number(t.price), t.periodDays) / 12;
@@ -293,8 +293,8 @@ export default async function TotalPage() {
           </CardContent>
         </Card>
         <p className="text-xs text-muted-foreground">
-          Ventes = ce que je facture pour les services actifs, ramené au mois (les forfaits web
-          des tâches sont dans l&apos;Hébergement)
+          Ventes = ce que je facture pour les services actifs, ramené au mois (les tâches cochées « Hébergement »
+          y sont)
           {cote > 0 ? `, une fois la cote des revendeurs enlevée (${cad.format(cote)}/mois)` : ""}. Un client
           présent dans deux secteurs compte une seule fois dans le total. Un produit sans coût dans
           l&apos;ERP compte comme du profit à 100 %.

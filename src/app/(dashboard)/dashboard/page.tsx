@@ -15,7 +15,7 @@ import { nommeurDeCompagnie } from "@/infrastructure/quickbooks/store";
 import { resumeCommissions } from "@/app/(dashboard)/commissions/actions";
 import { dureeDepuis } from "@/lib/commissions";
 import { venduALannee } from "@/lib/prix";
-import { estForfaitWeb, forfaitParMois, taskUrgency } from "@/lib/taches";
+import { forfaitParMois, taskUrgency } from "@/lib/taches";
 import { coteDuService, coteMensuelle } from "@/lib/cote-revendeur";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
@@ -117,10 +117,11 @@ export default async function DashboardPage() {
         select: { amount: true, cycle: true },
       }),
       // Les forfaits web (site, fiche Google) se facturent dans les tâches récurrentes, mais
-      // ce sont des revenus d'hébergement : on les montre et on les compte ici.
+      // ce sont des revenus d'hébergement : ceux dont la case « Hébergement »
+      // est cochée se montrent et se comptent ici.
       division === "HEBERGEMENT"
         ? prisma.recurringTask.findMany({
-            where: { tenantId, deletedAt: null, active: true },
+            where: { tenantId, deletedAt: null, active: true, hebergement: true },
             orderBy: [{ nextDueDate: "asc" }, { title: "asc" }],
             select: {
               id: true, title: true, price: true, periodDays: true, nextDueDate: true,
@@ -143,17 +144,15 @@ export default async function DashboardPage() {
     monthlyCost += (Number(s.unitCost) * s.quantity) / months;
     licenses += s.quantity;
   }
-  const forfaitsWeb = tachesRaw
-    .filter((t) => estForfaitWeb(t.title))
-    .map((t) => ({
-      id: t.id,
-      titre: t.title,
-      client: t.qboCustomer?.displayName ?? t.client?.companyName ?? t.clientNom ?? "—",
-      parMois: forfaitParMois(Number(t.price), t.periodDays),
-      echeance: t.nextDueDate,
-      urgence: taskUrgency(t.nextDueDate, t.periodDays, true),
-      facture: t.lastQbInvoiceNo,
-    }));
+  const forfaitsWeb = tachesRaw.map((t) => ({
+    id: t.id,
+    titre: t.title,
+    client: t.qboCustomer?.displayName ?? t.client?.companyName ?? t.clientNom ?? "—",
+    parMois: forfaitParMois(Number(t.price), t.periodDays),
+    echeance: t.nextDueDate,
+    urgence: taskUrgency(t.nextDueDate, t.periodDays, true),
+    facture: t.lastQbInvoiceNo,
+  }));
   const forfaitsMois = forfaitsWeb.reduce((t, f) => t + f.parMois, 0);
   mrr += forfaitsMois;
   licenses += forfaitsWeb.length;

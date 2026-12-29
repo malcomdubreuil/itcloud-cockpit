@@ -2,6 +2,7 @@ import { MoneyInput } from "@/components/money-input";
 import { InlineTextInput } from "@/components/inline-text-input";
 import { TaskPeriodSelect } from "@/components/task-period-select";
 import { TaskDateInput } from "@/components/task-date-input";
+import { TacheHebergement } from "@/components/tache-hebergement";
 import { TaskActions } from "@/components/task-actions";
 import { TaskClientSelect } from "@/components/task-client-select";
 import { Badge } from "@/components/ui/badge";
@@ -41,6 +42,8 @@ export type TaskCardData = {
   qbCompagnie?: string | null;
   notes: string | null;
   active: boolean;
+  /** Compte dans le tableau de bord de l'hébergement. */
+  hebergement: boolean;
   /** Fiche client de l'ERP — historique, plus alimentee a la creation. */
   client: { id: string; companyName: string } | null;
   /** Client QuickBooks : la liste de reference aujourd'hui. */
@@ -101,6 +104,7 @@ export function TaskCard({
               days={days}
               daysClassName={urgency ? URGENCY_TEXT[urgency] : "text-muted-foreground"}
             />
+            <TacheHebergement taskId={t.id} coche={t.hebergement} />
           </div>
 
           <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5">

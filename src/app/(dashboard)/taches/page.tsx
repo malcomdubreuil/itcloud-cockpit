@@ -59,7 +59,7 @@ export default async function TachesPage({
       orderBy: [{ nextDueDate: "asc" }, { title: "asc" }],
       select: {
         id: true, title: true, price: true, periodDays: true, nextDueDate: true,
-        lastQbInvoiceNo: true, lastQbInvoiceRealm: true, notes: true, active: true,
+        lastQbInvoiceNo: true, lastQbInvoiceRealm: true, notes: true, active: true, hebergement: true,
         client: { select: { id: true, companyName: true } },
         qboCustomer: { select: { id: true, displayName: true } },
         clientNom: true,
@@ -87,6 +87,7 @@ export default async function TachesPage({
     qbCompagnie: nomCompagnie(t.lastQbInvoiceRealm),
     notes: t.notes,
     active: t.active,
+    hebergement: t.hebergement,
     client: t.client,
     qboCustomer: t.qboCustomer,
     clientNom: t.clientNom,

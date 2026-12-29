@@ -5,7 +5,7 @@ import { Loader2, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { createTask } from "@/app/(dashboard)/taches/actions";
-import { PERIODS, TAUX_HORAIRE, lireMontant } from "@/lib/taches";
+import { PERIODS, TAUX_HORAIRE, lireMontant, ressembleForfaitWeb } from "@/lib/taches";
 import { ChoixClient } from "@/components/choix-client";
 import { cn } from "@/lib/utils";
 
@@ -41,6 +41,9 @@ export function AjouterTache({ clients }: { clients: ClientQbo[] }) {
   const [due, setDue] = useState(isoInDays(30));
   const [facture, setFacture] = useState("");
   const [note, setNote] = useState("");
+  // null = pas touchée : elle suit le titre (« site web » la coche d'avance).
+  const [caseHeb, setCaseHeb] = useState<boolean | null>(null);
+  const hebergement = caseHeb ?? ressembleForfaitWeb(title);
   const [pending, start] = useTransition();
 
   const choisirPeriode = (days: number) => {
@@ -66,6 +69,7 @@ export function AjouterTache({ clients }: { clients: ClientQbo[] }) {
     fd.set("nextDueDate", due);
     fd.set("lastQbInvoiceNo", facture);
     fd.set("notes", note);
+    if (hebergement) fd.set("hebergement", "on");
 
     start(async () => {
       try {
@@ -77,6 +81,7 @@ export function AjouterTache({ clients }: { clients: ClientQbo[] }) {
         setPrice("");
         setFacture("");
         setNote("");
+        setCaseHeb(null);
       } catch (e) {
         toast.error(e instanceof Error ? e.message : "Échec de l'ajout");
       }
@@ -189,6 +194,17 @@ export function AjouterTache({ clients }: { clients: ClientQbo[] }) {
             onChange={(e) => setDue(e.target.value)}
             aria-label="Prochaine échéance"
           />
+        </label>
+
+        <label className="flex cursor-pointer items-center gap-1.5 text-sm">
+          <input
+            type="checkbox"
+            className="h-4 w-4"
+            checked={hebergement}
+            disabled={pending}
+            onChange={(e) => setCaseHeb(e.target.checked)}
+          />
+          Compter dans l&apos;hébergement
         </label>
       </div>
 
