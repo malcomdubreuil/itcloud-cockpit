@@ -73,14 +73,30 @@ export default async function ProduitsPage({
   if (!session?.user) redirect("/login");
   const tenantId = session.user.tenantId;
 
-  const { q = "", groupe = "", vue = "actifs", page: pageRaw } = await searchParams;
-  const showCatalog = vue === "catalogue";
-  const showFavoris = vue === "favoris";
+  const { q = "", groupe = "", vue: vueRaw, page: pageRaw } = await searchParams;
   const page = Math.max(1, parseInt(pageRaw ?? "1") || 1);
 
   // Division active : le catalogue ITCloud (4 000+ produits) n'a rien a faire
   // du cote Hebergement, et inversement.
   const division = await currentDivision();
+
+  // La page s'ouvre sur les favoris (2026-12-29) — sauf s'il n'y en a encore
+  // aucun de ce côté : mieux vaut les produits actifs qu'une page vide.
+  const favorisCount = await prisma.product.count({
+    where: { tenantId, deletedAt: null, division, favori: true },
+  });
+  if (!vueRaw) {
+    // L'onglet est écrit dans l'adresse : sinon, la première étoile cliquée
+    // ferait basculer la page pendant qu'on choisit les suivantes.
+    const params = new URLSearchParams({ vue: favorisCount > 0 ? "favoris" : "actifs" });
+    if (q) params.set("q", q);
+    if (groupe) params.set("groupe", groupe);
+    if (page > 1) params.set("page", String(page));
+    redirect(`/produits?${params}`);
+  }
+  const vue = vueRaw;
+  const showCatalog = vue === "catalogue";
+  const showFavoris = vue === "favoris";
 
   const where = {
     tenantId,
@@ -99,12 +115,11 @@ export default async function ProduitsPage({
   // L'ordre ne peut pas venir de la base : elle classe « 100Go » avant
   // « 10Go ». On classe donc tous les noms ici (par groupe, puis par
   // grosseur), et on ne charge le détail que de la page affichée.
-  const [tous, activeCount, catalogCount, favorisCount, groupsRaw] =
+  const [tous, activeCount, catalogCount, groupsRaw] =
     await Promise.all([
       prisma.product.findMany({ where, select: { id: true, name: true, group: true } }),
       prisma.product.count({ where: { tenantId, deletedAt: null, division, active: true } }),
       prisma.product.count({ where: { tenantId, deletedAt: null, division } }),
-      prisma.product.count({ where: { tenantId, deletedAt: null, division, favori: true } }),
       prisma.product.findMany({
         where: { tenantId, deletedAt: null, division },
         select: { group: true },
@@ -159,15 +174,6 @@ export default async function ProduitsPage({
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex rounded-md border p-0.5">
           <Link
-            href={buildUrl({ vue: "actifs", page: "" })}
-            className={cn(
-              "rounded px-3 py-1.5 text-sm font-medium",
-              !showCatalog && !showFavoris ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            Mes produits ({activeCount})
-          </Link>
-          <Link
             href={buildUrl({ vue: "favoris", page: "" })}
             className={cn(
               "inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-sm font-medium",
@@ -175,6 +181,15 @@ export default async function ProduitsPage({
             )}
           >
             <Star className="h-3.5 w-3.5" /> Favoris ({favorisCount})
+          </Link>
+          <Link
+            href={buildUrl({ vue: "actifs", page: "" })}
+            className={cn(
+              "rounded px-3 py-1.5 text-sm font-medium",
+              !showCatalog && !showFavoris ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            Mes produits ({activeCount})
           </Link>
           <Link
             href={buildUrl({ vue: "catalogue", page: "" })}
@@ -216,8 +231,20 @@ export default async function ProduitsPage({
             <p className="text-sm text-muted-foreground">
               {showFavoris && favorisCount === 0
                 ? "Aucun favori pour l'instant. Clique sur l'étoile devant un produit pour l'ajouter ici."
-                : "Aucun produit ne correspond à ces filtres."}
+                : showFavoris
+                  ? "Aucun favori ne correspond à ces filtres."
+                  : "Aucun produit ne correspond à ces filtres."}
             </p>
+            {/* La page s'ouvre sur les favoris : une recherche y reste, il faut
+                pouvoir l'élargir sans la retaper. */}
+            {showFavoris && favorisCount > 0 && (
+              <Link
+                href={buildUrl({ vue: "actifs", page: "" })}
+                className="text-sm font-medium underline underline-offset-2"
+              >
+                Chercher dans tous mes produits
+              </Link>
+            )}
           </CardContent>
         </Card>
       ) : (
