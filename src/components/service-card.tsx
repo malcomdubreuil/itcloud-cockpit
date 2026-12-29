@@ -450,7 +450,7 @@ export function ServiceCard({
           </>
           )}
 
-          {(s.status === "ACTIF" || s.status === "ANNULE" || s.status === "EXPIRE") && (
+          {s.status !== "EN_ATTENTE" && (
             <ServiceActions
               serviceId={s.id}
               status={s.status}

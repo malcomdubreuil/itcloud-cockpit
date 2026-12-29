@@ -181,7 +181,7 @@ export function ServiceActions({
     });
   }
 
-  if (status === "ANNULE") {
+  if (status === "ANNULE" || status === "SUSPENDU") {
     return (
       <Button
         variant="ghost"
