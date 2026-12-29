@@ -5,7 +5,7 @@ import { auth } from "@/auth";
 import { assertCan } from "@/application/policies/can";
 import { prisma } from "@/infrastructure/db/prisma";
 import { ITCloudClient } from "@/infrastructure/itcloud/ITCloudClient";
-import { nomCanonique } from "@/lib/ordre-produits";
+import { cleSynchro, indexerServices, nomCanonique } from "@/lib/ordre-produits";
 
 // Aperçu (dry run) de la synchronisation ITCloud → ERP. LECTURE SEULE : ne
 // modifie rien, calcule seulement ce qui CHANGERAIT. Le rapprochement se fait
@@ -52,8 +52,7 @@ function decodeEntities(s: string): string {
 }
 
 function buildKey(clientCode: string, product: string, cycle: string): string {
-  const key = `${clientCode}|${decodeEntities(product)}|${cycle}`;
-  return key.length > 191 ? key.slice(0, 191) : key;
+  return cleSynchro(clientCode, decodeEntities(product), cycle);
 }
 
 type DiffRow = {
@@ -157,11 +156,12 @@ export async function previewItcloudSync(): Promise<SyncPreview> {
       quantityManual: true,
       status: true,
       billingMode: true,
-      client: { select: { companyName: true } },
-      product: { select: { name: true } },
+      client: { select: { companyName: true, clientCode: true } },
+      product: { select: { name: true, billingCycle: true } },
     },
   });
-  const erpByKey = new Map(erp.map((s) => [s.matchKey, s]));
+  const erpByKey = indexerServices(erp);
+  const cleDe = new Map([...erpByKey].map(([cle, s]) => [s.matchKey, cle]));
   const itcloudKeys = new Set(byKey.keys());
 
   // 4. Diff.
@@ -215,7 +215,9 @@ export async function previewItcloudSync(): Promise<SyncPreview> {
   // bien chez ITCloud (sinon ce sont des clients hors ITCloud ajoutés à la main).
   const missingFromItcloud: DiffRow[] = erp
     .filter((s) => {
-      if (itcloudKeys.has(s.matchKey)) return false;
+      // Un doublon annulé d'un service bien présent n'est pas « absent ».
+      const cle = cleDe.get(s.matchKey);
+      if (!cle || itcloudKeys.has(cle) || s.status === "ANNULE") return false;
       const clientCode = s.matchKey.split("|")[0];
       return itcloudClientCodes.has(clientCode);
     })
@@ -363,9 +365,12 @@ export async function applyItcloudSync(): Promise<SyncApplyResult> {
       billingMode: true,
       missingSince: true,
       commitmentEndDate: true,
+      client: { select: { clientCode: true } },
+      product: { select: { name: true, billingCycle: true } },
     },
   });
-  const erpByKey = new Map(erp.map((s) => [s.matchKey, s]));
+  const erpByKey = indexerServices(erp);
+  const cleDe = new Map([...erpByKey].map(([cle, s]) => [s.matchKey, cle]));
   const itcloudKeys = new Set(byKey.keys());
 
   let externalIdBackfilled = 0;
@@ -453,7 +458,9 @@ export async function applyItcloudSync(): Promise<SyncApplyResult> {
   const missingIds = erp
     .filter(
       (s) =>
-        !itcloudKeys.has(s.matchKey) &&
+        cleDe.has(s.matchKey) &&
+        !itcloudKeys.has(cleDe.get(s.matchKey)!) &&
+        s.status !== "ANNULE" &&
         clientCodes.has(s.matchKey.split("|")[0]) &&
         !s.missingSince,
     )
@@ -495,14 +502,27 @@ export async function applyItcloudSync(): Promise<SyncApplyResult> {
       }
       const qty = (a.hasActive ? a.qtyActive : a.qtyAll) || 1;
       const amount = a.hasActive ? a.amountActive : a.amountAll;
+      // Gratuit chez ITCloud alors que le produit se vend (le conteneur « Cyber
+      // Protect » ouvert avec chaque backup) : rien à facturer, on n'invente
+      // pas une vente au PDSF.
+      if (!(amount > 0) && Number(product.msrp) > 0) {
+        skippedNew++;
+        continue;
+      }
       const status = a.hasActive ? "ACTIF" : a.firstStatus;
       const mode = a.allDirect ? "DIRECT" : "INDIRECT";
+      // Un service passé d'un produit à un autre garde sa vieille clé : celle-ci
+      // peut donc être déjà prise.
+      let matchKey = key.slice(0, 191);
+      for (let n = 2; await prisma.clientService.findFirst({ where: { tenantId, matchKey }, select: { id: true } }); n++) {
+        matchKey = `${key.slice(0, 180)} (${n})`;
+      }
       const svc = await prisma.clientService.create({
         data: {
           tenantId,
           clientId,
           productId: product.id,
-          matchKey: key,
+          matchKey,
           externalId: String(a.firstServiceId),
           quantity: qty,
           unitCost: product.partnerCost.toString(),

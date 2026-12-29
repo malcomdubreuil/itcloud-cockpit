@@ -29,20 +29,59 @@ export function comparerProduits(a: Produit, b: Produit): number {
   return collator.compare(a.name, b.name);
 }
 
-// ITCloud vend les mêmes produits sous deux noms. L'ERP n'en garde qu'un
-// (2026-12-29) ; sans cette traduction, la synchronisation ne reconnaîtrait
-// pas un nouveau service vendu sous l'autre nom.
+// ITCloud vend les mêmes produits sous deux noms, et les rebaptise (« M365
+// Business Std » est devenu « Microsoft 365 Business Standard » fin 2026).
+// L'ERP garde un seul nom (2026-12-29) ; la synchronisation compare toujours
+// les noms traduits, sinon elle verrait un service disparaître et un autre
+// apparaître à chaque changement d'étiquette.
 const MEME_PRODUIT: Record<string, string> = {
   "Additional Account": "Compte Sup. BEL",
   "Microsoft 365 Backup | Total Protection (Mailbox+OneDrive(ODFB)+Teams+Sharepoint)":
     "Microsoft 365 Backup | Total Protection (Mailbox + OneDrive(ODFB) + Teams + Sharepoint) + M365 Protect",
   "Microsoft 365 Business Standard": "M365 Business Std P1Y-A",
-  "Microsoft 365 Business Standard P1M": "M365 Business Std P1M",
-  "Microsoft 365 Business Standard with Copilot P1Y-A": "M365 Business Std with Copilot P1Y-A",
+  "Microsoft Teams Phone Standard P1Y-A": "Microsoft Teams Phone Std P1Y-A",
+  "Microsoft Teams Premium P1Y-A": "Microsoft Teams Premium P1Y-A (OLD)",
 };
 
 /** Le nom gardé dans l'ERP pour un produit d'ITCloud (« 100GB » → « 100Go »). */
 export function nomCanonique(nomItcloud: string): string {
   const nom = nomItcloud.trim();
-  return MEME_PRODUIT[nom] ?? nom.replace(/^(\d+) ?GB$/i, "$1Go");
+  if (MEME_PRODUIT[nom]) return MEME_PRODUIT[nom];
+  // Licences Microsoft seulement : « Microsoft 365 Backup | … » est un autre
+  // produit que « M365 Backup | … ».
+  if (nom.startsWith("Microsoft 365 ") && !nom.startsWith("Microsoft 365 Backup")) {
+    return nom
+      .replace("Microsoft 365 ", "M365 ")
+      .replace("Business Standard", "Business Std")
+      .replace("(Nonprofit Staff Pricing) P1Y", "(Nonprofit) P1Y")
+      .replace(" (add-on)", "");
+  }
+  return nom.replace(/^(\d+) ?GB$/i, "$1Go");
+}
+
+/** Range les services de l'ERP pour les retrouver par « code|produit|cycle »,
+ *  produit = celui du service AUJOURD'HUI (un Standard passé en Premium se
+ *  retrouve sous Premium). À clé égale, un service actif passe devant un
+ *  annulé. */
+export function indexerServices<
+  T extends { matchKey: string; status: string; client: { clientCode: string | null }; product: { name: string; billingCycle: string } },
+>(services: T[]): Map<string, T> {
+  const index = new Map<string, T>();
+  for (const s of services) {
+    const cle = cleSynchro(
+      s.client.clientCode ?? s.matchKey.split("|")[0],
+      s.product.name,
+      s.product.billingCycle,
+    );
+    const deja = index.get(cle);
+    if (!deja || (deja.status !== "ACTIF" && s.status === "ACTIF")) index.set(cle, s);
+  }
+  return index;
+}
+
+export function cleSynchro(clientCode: string, produit: string, cycle: string): string {
+  // Le backup Microsoft 365 s'appelle « M365 Backup » au mois et « Microsoft
+  // 365 Backup » à l'année : le cycle suffit à les distinguer.
+  const nom = nomCanonique(produit).replace(/^M365 Backup/, "Microsoft 365 Backup");
+  return `${clientCode}|${nom}|${cycle}`;
 }
