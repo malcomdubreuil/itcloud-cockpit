@@ -4,6 +4,7 @@ import { useRef, useState, useTransition } from "react";
 import { Popover } from "@base-ui/react/popover";
 import {
   CalendarDays,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronsLeft,
@@ -28,6 +29,12 @@ const nomMois = new Intl.DateTimeFormat("fr-CA", {
   year: "numeric",
   timeZone: "UTC",
 });
+// « janv. », « févr. »… pour la grille des douze mois.
+const MOIS = Array.from({ length: 12 }, (_, m) =>
+  new Intl.DateTimeFormat("fr-CA", { month: "short", timeZone: "UTC" }).format(
+    new Date(Date.UTC(2000, m, 1)),
+  ),
+);
 const nomJour = new Intl.DateTimeFormat("fr-CA", {
   dateStyle: "full",
   timeZone: "UTC",
@@ -85,6 +92,8 @@ export function DateDifferee({
   const [brouillon, setBrouillon] = useState(value);
   const [retiree, setRetiree] = useState(false);
   const [vue, setVue] = useState<Mois>({ a: 2000, m: 0 });
+  // Grille des douze mois à la place des jours (clic sur « mars 2027 »).
+  const [grilleMois, setGrilleMois] = useState(false);
   // Le 31 passé par février doit redevenir le 31 en mars.
   const [jourVoulu, setJourVoulu] = useState(1);
   const [pending, start] = useTransition();
@@ -115,6 +124,7 @@ export function DateDifferee({
     setRetiree(false);
     setVue({ a: d.a, m: d.m });
     setJourVoulu(d.jour);
+    setGrilleMois(false);
     setOuvert(true);
   };
 
@@ -188,54 +198,106 @@ export function DateDifferee({
               className="mb-2 h-8 w-full rounded-md border border-input bg-transparent px-2 tabular-nums focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none [&::-webkit-calendar-picker-indicator]:hidden"
             />
             <div className="flex items-center">
-              <button type="button" className={fleche} onClick={() => decaler(-12)} aria-label="Année précédente" title="Année précédente">
-                <ChevronsLeft className="h-4 w-4" />
-              </button>
-              <button type="button" className={fleche} onClick={() => decaler(-1)} aria-label="Mois précédent" title="Mois précédent">
+              {!grilleMois && (
+                <button type="button" className={fleche} onClick={() => decaler(-12)} aria-label="Année précédente" title="Année précédente">
+                  <ChevronsLeft className="h-4 w-4" />
+                </button>
+              )}
+              <button
+                type="button"
+                className={fleche}
+                onClick={() => decaler(grilleMois ? -12 : -1)}
+                aria-label={grilleMois ? "Année précédente" : "Mois précédent"}
+                title={grilleMois ? "Année précédente" : "Mois précédent"}
+              >
                 <ChevronLeft className="h-4 w-4" />
               </button>
-              <span className="flex-1 text-center font-medium" aria-live="polite">
-                {nomMois.format(new Date(Date.UTC(vue.a, vue.m, 1)))}
+              <span className="flex flex-1 justify-center">
+                <button
+                  type="button"
+                  onClick={() => setGrilleMois(!grilleMois)}
+                  aria-expanded={grilleMois}
+                  title={grilleMois ? "Revenir aux jours" : "Voir tous les mois"}
+                  className="inline-flex h-7 items-center gap-1 rounded-md px-2 font-medium hover:bg-muted"
+                >
+                  {grilleMois ? vue.a : nomMois.format(new Date(Date.UTC(vue.a, vue.m, 1)))}
+                  <ChevronDown className={cn("h-3.5 w-3.5 text-muted-foreground", grilleMois && "rotate-180")} />
+                </button>
               </span>
-              <button type="button" className={fleche} onClick={() => decaler(1)} aria-label="Mois suivant" title="Mois suivant">
+              <button
+                type="button"
+                className={fleche}
+                onClick={() => decaler(grilleMois ? 12 : 1)}
+                aria-label={grilleMois ? "Année suivante" : "Mois suivant"}
+                title={grilleMois ? "Année suivante" : "Mois suivant"}
+              >
                 <ChevronRight className="h-4 w-4" />
               </button>
-              <button type="button" className={fleche} onClick={() => decaler(12)} aria-label="Année suivante" title="Année suivante">
-                <ChevronsRight className="h-4 w-4" />
-              </button>
+              {!grilleMois && (
+                <button type="button" className={fleche} onClick={() => decaler(12)} aria-label="Année suivante" title="Année suivante">
+                  <ChevronsRight className="h-4 w-4" />
+                </button>
+              )}
             </div>
-            {/* Toujours six semaines : la fenêtre ne change pas de hauteur
-                d'un mois à l'autre. */}
-            <div className="mt-1 grid grid-cols-7 text-center text-xs tabular-nums">
-              {JOURS.map((j, i) => (
-                <span key={i} className="py-1 text-muted-foreground" aria-hidden>
-                  {j}
-                </span>
-              ))}
-              {Array.from({ length: 42 }, (_, i) => {
-                const jour = i - decalage + 1;
-                if (jour < 1 || jour > nbJours) return <span key={i} className="h-8" />;
-                const iso = enIso(vue, jour);
-                const choisi = iso === brouillon;
-                return (
-                  <button
-                    key={i}
-                    type="button"
-                    onClick={() => choisir(iso)}
-                    aria-pressed={choisi}
-                    aria-label={nomJour.format(new Date(`${iso}T00:00:00Z`))}
-                    className={cn(
-                      "h-8 rounded-md",
-                      choisi
-                        ? "bg-primary font-medium text-primary-foreground"
-                        : "hover:bg-muted",
-                      !choisi && iso === isoAujourdhui && "font-semibold ring-1 ring-border ring-inset",
-                    )}
-                  >
-                    {jour}
-                  </button>
-                );
-              })}
+            {/* Hauteur fixe (six semaines) : la fenêtre ne bouge pas d'un mois
+                à l'autre, ni en passant à la grille des mois. */}
+            <div className="mt-1 h-54">
+              {grilleMois ? (
+                <div className="grid h-full grid-cols-3 gap-1">
+                  {MOIS.map((nom, m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => {
+                        decaler(m - vue.m);
+                        setGrilleMois(false);
+                      }}
+                      aria-current={m === vue.m ? "date" : undefined}
+                      className={cn(
+                        "rounded-md",
+                        m === vue.m
+                          ? "bg-primary font-medium text-primary-foreground"
+                          : "hover:bg-muted",
+                        m !== vue.m && vue.a === now.a && m === now.m && "font-semibold ring-1 ring-border ring-inset",
+                      )}
+                    >
+                      {nom}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="grid grid-cols-7 text-center text-xs tabular-nums">
+                  {JOURS.map((j, i) => (
+                    <span key={i} className="py-1 text-muted-foreground" aria-hidden>
+                      {j}
+                    </span>
+                  ))}
+                  {Array.from({ length: 42 }, (_, i) => {
+                    const jour = i - decalage + 1;
+                    if (jour < 1 || jour > nbJours) return <span key={i} className="h-8" />;
+                    const iso = enIso(vue, jour);
+                    const choisi = iso === brouillon;
+                    return (
+                      <button
+                        key={i}
+                        type="button"
+                        onClick={() => choisir(iso)}
+                        aria-pressed={choisi}
+                        aria-label={nomJour.format(new Date(`${iso}T00:00:00Z`))}
+                        className={cn(
+                          "h-8 rounded-md",
+                          choisi
+                            ? "bg-primary font-medium text-primary-foreground"
+                            : "hover:bg-muted",
+                          !choisi && iso === isoAujourdhui && "font-semibold ring-1 ring-border ring-inset",
+                        )}
+                      >
+                        {jour}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
             <div className="mt-2 flex items-center justify-between gap-2 text-xs text-muted-foreground">
               {effacable && brouillon ? (
