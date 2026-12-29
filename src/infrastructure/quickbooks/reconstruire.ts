@@ -95,7 +95,9 @@ export type FactureSource = {
    *  plusieurs sortes de rabais : chaque entrée garde son article, son taux
    *  et le texte de la ligne qu'elle suivait, pour le remettre sous le même
    *  produit (2026-10-18). */
-  rabaisLignes?: { article: Ref; taux: number; texteProduit: string; prixProduit?: number }[];
+  rabaisLignes?: RabaisLigne[];
+  /** Ce que le chargement n'a pas pu reprendre, à dire dans l'aperçu. */
+  avis?: string[];
   /** Les lignes de la source qui portaient un courriel — « Microsoft Business
    *  Standard (support@god-info.com) » : c'est lui qui dit à qui est la
    *  licence. Chaque courriel est reporté au bout de la ligne du même produit,
@@ -103,6 +105,18 @@ export type FactureSource = {
   courriels?: { texte: string; courriel: string }[];
   /** Les crédits ponctuels de la source, qu'on ne recopie pas. */
   credits?: { nombre: number; montant: number };
+};
+
+export type RabaisLigne = {
+  article: Ref;
+  taux: number;
+  texteProduit: string;
+  prixProduit?: number;
+  /** Les services dont la dernière facture est celle qui portait ce rabais. */
+  services?: string[];
+  /** Le rabais vient d'une autre facture que le modèle : il ne vaut que pour
+   *  `services`. Celui du modèle vaut pour tout produit du même nom. */
+  exclusif?: boolean;
 };
 
 export type LigneApercu = {
@@ -238,6 +252,21 @@ export function produitParmi(productName: string, textes: string[]): boolean {
   return textes.some((t) => [...motsCles(t)].some((m) => mots.has(m)));
 }
 
+/** Les services qui reçoivent un rabais de la source : ceux dont le nom
+ *  ressemble à la ligne que le rabais suivait. À défaut, celui dont le SITE y
+ *  est écrit : « Hébergement + Maintenance WordPress – bellemareavocats.ca »
+ *  est devenu « Forfait site web » dans l'ERP, sans un mot en commun, et ses
+ *  15 $ par mois disparaissaient (GI-2026-149, 2026-12-29). Le site ne compte
+ *  que pour les services de cette facture-là, et s'il n'en désigne qu'un. */
+export function servicesDuRabais(rl: RabaisLigne, services: ServiceAFacturer[]): Set<string> {
+  const deLaFacture = services.filter((s) => rl.services?.includes(s.id));
+  const parNom = (rl.exclusif ? deLaFacture : services).filter((s) => produitParmi(s.productName, [rl.texteProduit]));
+  if (parNom.length) return new Set(parNom.map((s) => s.id));
+  const mots = rl.texteProduit.toLowerCase().split(/[^a-z0-9.-]+/);
+  const parSite = deLaFacture.filter((s) => !!s.domaine && mots.includes(s.domaine.toLowerCase()));
+  return new Set(parSite.length === 1 ? [parSite[0].id] : []);
+}
+
 export function reconstruire(args: {
   services: ServiceAFacturer[];
   correspondances: Correspondances;
@@ -269,9 +298,11 @@ export function reconstruire(args: {
     blocs.set(k, [...(blocs.get(k) ?? []), s]);
   }
 
+  const rabaisCibles = (source.rabaisLignes ?? []).map((rl) => ({ rl, cibles: servicesDuRabais(rl, services) }));
+
   const lines: Record<string, unknown>[] = [];
   const apercu: LigneApercu[] = [];
-  const avertissements: string[] = [];
+  const avertissements: string[] = [...(source.avis ?? [])];
   const moisParService: Record<string, number> = {};
   let total = 0;
 
@@ -361,8 +392,8 @@ export function reconstruire(args: {
         // Les rabais, juste sous la ligne, même quantité, taux négatif : ceux
         // qui suivaient ce produit dans la source — chaque sorte une fois.
         const vus = new Set<string>();
-        for (const rl of source.rabaisLignes ?? []) {
-          if (rl.taux >= 0 || vus.has(rl.article.id) || !produitParmi(premier.productName, [rl.texteProduit])) continue;
+        for (const { rl, cibles } of rabaisCibles) {
+          if (rl.taux >= 0 || vus.has(rl.article.id) || !cibles.has(s.id)) continue;
           vus.add(rl.article.id);
           // La source vendait à l'année (10 × 48 $, rabais 10 × −12 $) et on
           // facture maintenant 12 × 4 $ : le rabais se met au mois lui aussi
@@ -534,7 +565,7 @@ export function lireRabaisLignes(lignes: LigneSource[]): RabaisSource[] {
       continue;
     }
     if (!produit || !(nom || description) || montant >= 0) continue;
-    if (!estRabais({ nom, description })) continue;
+    if (!estRabais({ nom, description }) || estRabaisTravail({ nom, description })) continue;
     const qte = l.SalesItemLineDetail?.Qty ?? 1;
     if (qte === 0 || (qte < 0 && !estCoteRevendeur({ nom, description }))) continue;
     const parts = qte === 1 && produit.qte > 1 ? produit.qte : Math.abs(qte);
@@ -556,6 +587,13 @@ export function lireRabaisLignes(lignes: LigneSource[]): RabaisSource[] {
 export function estRabais(e: { nom: string; description: string }): boolean {
   if (/cr[ée]dit|d[ée]j[àa]\s+(pay|factur)/i.test(e.description)) return false;
   return /^rr$/i.test(e.nom.trim()) || /rabais|remise|escompte/i.test(`${e.nom} ${e.description}`);
+}
+
+/** « Rabais revendeur temps » / « … matériel » : il suit des heures ou du
+ *  matériel vendus une fois, qui ne se refacturent pas — le rabais non plus.
+ *  Sous « Transfert du site … », il se serait collé au forfait du site. */
+export function estRabaisTravail(e: { nom: string; description: string }): boolean {
+  return /\btemps\b|mat[ée]riel/i.test(`${e.nom} ${e.description}`);
 }
 
 /** Les crédits ponctuels de la source, laissés de côté : pour le dire dans

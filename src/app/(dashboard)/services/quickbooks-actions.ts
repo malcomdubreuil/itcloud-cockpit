@@ -392,8 +392,8 @@ async function chargerGroupe(
   // Il y a plusieurs sortes de rabais (« Rabais revendeur web », « Rabais
   // … ») : chaque ligne négative garde son nom, son taux et la ligne de
   // produit qu'elle suivait.
-  const rabaisLignes = (() => {
-    const entrees = lireRabaisLignes((src?.Line ?? []) as Parameters<typeof lireRabaisLignes>[0]);
+  const lireRabais = (facture: QboInvoice | null) => {
+    const entrees = lireRabaisLignes((facture?.Line ?? []) as Parameters<typeof lireRabaisLignes>[0]);
     if (!entrees.length) return { valeur: undefined, manques: [] as string[], global: undefined };
     const manques: string[] = [];
     const valeur: NonNullable<FactureSource["rabaisLignes"]> = [];
@@ -438,7 +438,34 @@ async function chargerGroupe(
     }
     const global = montantGlobal > 0 ? { libelle: libelleGlobal, montant: Math.round(montantGlobal * 100) / 100 } : undefined;
     return { valeur: valeur.length ? valeur : undefined, manques, global };
-  })();
+  };
+  const rabaisLignes = lireRabais(src);
+  // Les services cochés peuvent venir de plusieurs factures, mais une seule
+  // sert de modèle : le rabais des autres se perdait en silence (15 $ par mois
+  // d'Acxzon sur bellemareavocats.ca, GI-2026-149, 2026-12-29). Chaque service
+  // garde donc le rabais de SA dernière facture ; ceux-là passent en premier.
+  const facturesDe = (doc: string) => services.filter((x) => x.lastQbInvoiceNo?.trim() === doc);
+  const avis: string[] = [];
+  const autresRabais = (
+    await Promise.all(
+      [...sources].filter((doc) => doc !== docNumberSource).map(async (doc) => {
+        const concernes = facturesDe(doc);
+        const compagnie = await compagniePourRealm(tenantId, concernes[0].lastQbInvoiceRealm);
+        const facture = await new QuickBooksClient(tenantId, compagnie).getInvoiceByDocNumber(doc);
+        if (!facture) {
+          avis.push(`facture ${doc} introuvable dans QuickBooks : vérifie si elle avait un rabais`);
+          return [];
+        }
+        const lu = lireRabais(facture);
+        if (lu.manques.length || lu.global || ((facture.Line ?? []) as { DetailType?: string }[]).some((l) => l.DetailType === "DiscountLineDetail")) {
+          avis.push(`la facture ${doc} avait un rabais qui n'a pas pu être repris : vérifie-la`);
+        }
+        return (lu.valeur ?? []).map((v) => ({ ...v, services: concernes.map((x) => x.id), exclusif: true }));
+      }),
+    )
+  ).flat();
+  const idsDuModele = docNumberSource ? facturesDe(docNumberSource).map((x) => x.id) : [];
+  const tousLesRabais = [...autresRabais, ...(rabaisLignes.valeur ?? []).map((v) => ({ ...v, services: idsDuModele }))];
   // « Expédier à » : on garde l'adresse, pas son Id ni ses coordonnées GPS,
   // qui appartiennent à l'ancienne compagnie.
   const shipAddr = (() => {
@@ -490,7 +517,8 @@ async function chargerGroupe(
         avaitTaxe: true,
         shipAddr,
         rabais: rabais ?? rabaisLignes.global,
-        rabaisLignes: rabaisLignes.valeur,
+        rabaisLignes: tousLesRabais.length ? tousLesRabais : undefined,
+        avis,
         courriels,
         credits: creditsPonctuels((src?.Line ?? []) as Parameters<typeof creditsPonctuels>[0]),
       },

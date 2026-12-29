@@ -413,5 +413,36 @@ verifie("7. fin le 29 février", texteEngagement(new Date("2028-02-29T00:00:00Z"
   verifie("18. l'aperçu le dit", r.ok && r.avertissements.some((a) => /6 crédits .*552\.00.* non recopiés/.test(a)), r);
 }
 
+// ── 19. Chaque service garde le rabais de SA dernière facture, même si une autre sert de modèle.
+{
+  const l = (nom: string, Description: string, Qty: number, UnitPrice: number) => ({ DetailType: "SalesItemLineDetail", Description, Amount: Math.round(Qty * UnitPrice * 100) / 100, SalesItemLineDetail: { ItemRef: { name: nom }, Qty, UnitPrice } });
+  // GI-2026-149 telle quelle : le forfait et son rabais, puis des heures et le leur.
+  const lus = lireRabaisLignes([
+    l("Hébergement Web:Hébergement Site Web", "Hébergement + Maintenance WordPress – bellemareavocats.ca (mensuel)", 2, 69.99),
+    l("Rabais revendeur web", "Rabais revendeur web", 2, -15),
+    l("Heures:HA", "Transfert du site bellemareavocats.ca (WordPress) vers l'hébergement God-Info – heures atelier", 4.5, 82),
+    l("Rabais revendeur temps", "Rabais revendeur temps", 4.5, -12),
+  ]);
+  verifie("19. le rabais sur les heures n'est pas lu", lus.length === 1 && lus[0].taux === -15, lus);
+  const commun = { commitmentEndDate: null, renewalDate: new Date("2027-01-19T05:00:00Z"), sansEngagement: true, factureAuMois: false };
+  const services = [
+    svc({ ...commun, id: "f", productId: "p-heb", productName: "Forfait site web", unitPrice: 69.99, billingCycle: "MENSUEL", domaine: "bellemareavocats.ca" }),
+    ...Array.from({ length: 21 }, (_, i) => svc({ ...commun, id: `d${i}`, productId: "p-dom", productName: "Réservation nom de domaine", unitPrice: 20.99, domaine: i ? `domaine${i}.ca` : "bellemareavocats.ca" })),
+  ];
+  const facture = (services19: string[], exclusif: boolean) => reconstruire({
+    services, correspondances: corr(),
+    source: { ...source, rabaisLignes: lus.map((e) => ({ article: { id: "87", nom: "Rabais revendeur web" }, taux: e.taux, texteProduit: e.texteProduit, prixProduit: e.prixProduit, services: services19, exclusif })) },
+    txnDate: "2026-12-29", docNumber: "GI-2026-903", unite: "year",
+  });
+  for (const [nom, r] of [["autre facture", facture(["f"], true)], ["facture modèle", facture(["f"], false)]] as const) {
+    verifie(`19. ${nom} : 839,88 − 180 + 440,79 = 1 100,67`, r.ok && r.total === 1100.67, r.ok ? r.total : r);
+    verifie(`19. ${nom} : un seul rabais, 12 × −15`, r.ok && r.apercu.filter((x) => x.type === "rabais").length === 1 && r.apercu.some((x) => x.type === "rabais" && x.montant === -180), r);
+  }
+  const ambigu = facture(["f", "d0"], true);
+  verifie("19. deux services sur le même site : on ne devine pas", ambigu.ok && ambigu.total === 1280.67, ambigu);
+  const avis = reconstruire({ services: [svc({ id: "a" })], correspondances: corr(), source: { ...source, avis: ["la facture X avait un rabais"] }, txnDate: "2026-12-29", docNumber: "GI-2026-904", unite: "year" });
+  verifie("19. un rabais non repris se dit dans l'aperçu", avis.ok && avis.avertissements.includes("la facture X avait un rabais"), avis);
+}
+
 console.log(echecs ? `\n${echecs} échec(s)` : "\ntous les cas passent");
 process.exit(echecs ? 1 : 0);
