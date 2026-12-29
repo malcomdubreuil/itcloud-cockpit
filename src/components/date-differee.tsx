@@ -1,19 +1,58 @@
 "use client";
 
 import { useRef, useState, useTransition } from "react";
-import { Check } from "lucide-react";
+import { Popover } from "@base-ui/react/popover";
+import {
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
+} from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 
-// Date modifiable en ligne, enregistrée seulement quand on a FINI de la choisir.
+// Date modifiable en ligne, avec notre propre calendrier.
 //
-// Le navigateur signale un changement à chaque étape : changer de mois dans le
-// calendrier, taper un seul chiffre du jour. Enregistrer à ce moment-là
-// verrouillait le champ, donc fermait le calendrier avant qu'on ait pu choisir
-// le jour (Keven, 2026-12-29).
+// Celui du navigateur se ferme tout seul dès qu'on clique un jour, sans qu'on
+// puisse l'en empêcher. Keven veut qu'il reste ouvert jusqu'à ce qu'il le ferme
+// lui-même, et que ça s'enregistre à ce moment-là, sans bouton à cliquer
+// (2026-12-29).
 //
-// On enregistre donc en sortant du champ, avec Entrée ou avec le crochet.
-// Échap remet la date d'avant.
+// Changer de mois ou d'année déplace la date (même jour, autre mois), comme le
+// faisait le calendrier du navigateur. Échap ferme sans rien enregistrer.
+
+const JOURS = ["D", "L", "M", "M", "J", "V", "S"];
+const nomMois = new Intl.DateTimeFormat("fr-CA", {
+  month: "long",
+  year: "numeric",
+  timeZone: "UTC",
+});
+const nomJour = new Intl.DateTimeFormat("fr-CA", {
+  dateStyle: "full",
+  timeZone: "UTC",
+});
+
+type Mois = { a: number; m: number }; // m : 0 à 11
+
+const joursDansMois = ({ a, m }: Mois) =>
+  new Date(Date.UTC(a, m + 1, 0)).getUTCDate();
+
+const enIso = ({ a, m }: Mois, jour: number) =>
+  `${String(a).padStart(4, "0")}-${String(m + 1).padStart(2, "0")}-${String(jour).padStart(2, "0")}`;
+
+/** Le mois et le jour d'une date, ou null si elle est vide ou à moitié tapée
+ *  (l'année « 2 » donne 0002 en attendant la suite). */
+function lire(iso: string): (Mois & { jour: number }) | null {
+  const [a, m, jour] = iso.split("-").map(Number);
+  if (!a || !m || !jour || a < 1900 || a > 9999) return null;
+  return { a, m: m - 1, jour };
+}
+
+function aujourdhui(): Mois & { jour: number } {
+  const d = new Date();
+  return { a: d.getFullYear(), m: d.getMonth(), jour: d.getDate() };
+}
 
 export function DateDifferee({
   value,
@@ -29,11 +68,10 @@ export function DateDifferee({
   succes: (iso: string) => string;
   label: string;
   title?: string;
-  /** Vider le champ retire la date ; sinon la date d'avant revient. */
+  /** Offre « Retirer la date ». */
   effacable?: boolean;
   className?: string;
 }) {
-  const [brouillon, setBrouillon] = useState<string | null>(null);
   // Dernière date enregistrée. Elle suit le serveur (une facturation avance
   // l'échéance), mais sans l'attendre pour afficher ce qu'on vient d'enregistrer.
   const [actuelle, setActuelle] = useState(value);
@@ -42,76 +80,185 @@ export function DateDifferee({
     setRecue(value);
     setActuelle(value);
   }
+
+  const [ouvert, setOuvert] = useState(false);
+  const [brouillon, setBrouillon] = useState(value);
+  const [retiree, setRetiree] = useState(false);
+  const [vue, setVue] = useState<Mois>({ a: 2000, m: 0 });
+  // Le 31 passé par février doit redevenir le 31 en mars.
+  const [jourVoulu, setJourVoulu] = useState(1);
   const [pending, start] = useTransition();
   const champ = useRef<HTMLInputElement>(null);
-  const enCours = useRef(false);
 
-  const enregistrer = () => {
-    const el = champ.current;
-    if (!el || brouillon === null || enCours.current) return;
-    const iso = el.value;
-    // Date à moitié tapée : le navigateur la donne vide, ce n'est pas une
-    // demande de la retirer.
-    const incomplete = el.validity.badInput || (!iso && !effacable);
-    if (incomplete || iso === actuelle) {
-      setBrouillon(null);
-      return;
+  const choisir = (iso: string) => {
+    setBrouillon(iso);
+    setRetiree(false);
+    const d = lire(iso);
+    if (d) {
+      setVue({ a: d.a, m: d.m });
+      setJourVoulu(d.jour);
     }
-    enCours.current = true;
+  };
+
+  const decaler = (mois: number) => {
+    const d = new Date(Date.UTC(vue.a, vue.m + mois, 1));
+    const v = { a: d.getUTCFullYear(), m: d.getUTCMonth() };
+    setVue(v);
+    if (lire(brouillon)) {
+      setBrouillon(enIso(v, Math.min(jourVoulu, joursDansMois(v))));
+    }
+  };
+
+  const ouvrir = () => {
+    const d = lire(actuelle) ?? aujourdhui();
+    setBrouillon(actuelle);
+    setRetiree(false);
+    setVue({ a: d.a, m: d.m });
+    setJourVoulu(d.jour);
+    setOuvert(true);
+  };
+
+  const fermer = (enregistrer: boolean) => {
+    setOuvert(false);
+    // Vide sans avoir cliqué « Retirer » = date à moitié tapée : on la laisse.
+    if (!enregistrer || brouillon === actuelle || (!brouillon && !retiree)) return;
+    const iso = brouillon;
+    const avant = actuelle;
+    setActuelle(iso);
     start(async () => {
       try {
         await action(iso);
-        start(() => setActuelle(iso));
         toast.success(succes(iso));
       } catch (e) {
+        start(() => setActuelle(avant));
         toast.error(
           e instanceof Error ? e.message : "Impossible de modifier l'échéance",
         );
-      } finally {
-        enCours.current = false;
-        start(() => setBrouillon(null));
       }
     });
   };
 
+  const decalage = new Date(Date.UTC(vue.a, vue.m, 1)).getUTCDay();
+  const nbJours = joursDansMois(vue);
+  const now = aujourdhui();
+  const isoAujourdhui = enIso(now, now.jour);
+
+  const fleche =
+    "flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground";
+
   return (
-    <span className="inline-flex items-center gap-1">
-      <input
-        ref={champ}
-        type="date"
-        value={brouillon ?? actuelle}
+    <Popover.Root
+      open={ouvert}
+      onOpenChange={(o, details) =>
+        o ? ouvrir() : fermer(details.reason !== "escape-key")
+      }
+    >
+      <Popover.Trigger
         disabled={pending}
-        aria-label={label}
+        aria-label={`${label} : ${actuelle || "aucune"}`}
         title={title}
-        onChange={(e) => setBrouillon(e.target.value)}
-        onBlur={(e) => {
-          // La fenêtre a perdu le focus, pas le champ : on n'a pas fini.
-          if (document.activeElement === e.currentTarget) return;
-          enregistrer();
-        }}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            enregistrer();
-          }
-          if (e.key === "Escape") setBrouillon(null);
-        }}
-        className={cn(className, pending && "opacity-50")}
-      />
-      {brouillon !== null && brouillon !== actuelle && (
-        <button
-          type="button"
-          disabled={pending}
-          // Garde le focus dans le champ : c'est le clic qui enregistre.
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={enregistrer}
-          aria-label="Enregistrer la date"
-          title="Enregistrer la date"
-          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
-        >
-          <Check className="h-3.5 w-3.5" />
-        </button>
-      )}
-    </span>
+        className={cn(
+          "inline-flex items-center gap-1.5",
+          className,
+          pending && "opacity-50",
+        )}
+      >
+        {(ouvert ? brouillon : actuelle) || "aaaa-mm-jj"}
+        <CalendarDays className="h-3.5 w-3.5 text-muted-foreground" />
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Positioner className="isolate z-50" align="start" sideOffset={4}>
+          <Popover.Popup
+            initialFocus={champ}
+            aria-label={label}
+            className="w-64 rounded-lg bg-popover p-3 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none"
+          >
+            <input
+              ref={champ}
+              type="date"
+              value={brouillon}
+              aria-label={`${label}, au clavier`}
+              onChange={(e) => choisir(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  fermer(true);
+                }
+              }}
+              className="mb-2 h-8 w-full rounded-md border border-input bg-transparent px-2 tabular-nums focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none [&::-webkit-calendar-picker-indicator]:hidden"
+            />
+            <div className="flex items-center">
+              <button type="button" className={fleche} onClick={() => decaler(-12)} aria-label="Année précédente" title="Année précédente">
+                <ChevronsLeft className="h-4 w-4" />
+              </button>
+              <button type="button" className={fleche} onClick={() => decaler(-1)} aria-label="Mois précédent" title="Mois précédent">
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <span className="flex-1 text-center font-medium" aria-live="polite">
+                {nomMois.format(new Date(Date.UTC(vue.a, vue.m, 1)))}
+              </span>
+              <button type="button" className={fleche} onClick={() => decaler(1)} aria-label="Mois suivant" title="Mois suivant">
+                <ChevronRight className="h-4 w-4" />
+              </button>
+              <button type="button" className={fleche} onClick={() => decaler(12)} aria-label="Année suivante" title="Année suivante">
+                <ChevronsRight className="h-4 w-4" />
+              </button>
+            </div>
+            {/* Toujours six semaines : la fenêtre ne change pas de hauteur
+                d'un mois à l'autre. */}
+            <div className="mt-1 grid grid-cols-7 text-center text-xs tabular-nums">
+              {JOURS.map((j, i) => (
+                <span key={i} className="py-1 text-muted-foreground" aria-hidden>
+                  {j}
+                </span>
+              ))}
+              {Array.from({ length: 42 }, (_, i) => {
+                const jour = i - decalage + 1;
+                if (jour < 1 || jour > nbJours) return <span key={i} className="h-8" />;
+                const iso = enIso(vue, jour);
+                const choisi = iso === brouillon;
+                return (
+                  <button
+                    key={i}
+                    type="button"
+                    onClick={() => choisir(iso)}
+                    aria-pressed={choisi}
+                    aria-label={nomJour.format(new Date(`${iso}T00:00:00Z`))}
+                    className={cn(
+                      "h-8 rounded-md",
+                      choisi
+                        ? "bg-primary font-medium text-primary-foreground"
+                        : "hover:bg-muted",
+                      !choisi && iso === isoAujourdhui && "font-semibold ring-1 ring-border ring-inset",
+                    )}
+                  >
+                    {jour}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="mt-2 flex items-center justify-between gap-2 text-xs text-muted-foreground">
+              {effacable && brouillon ? (
+                <button
+                  type="button"
+                  className="underline-offset-2 hover:text-foreground hover:underline"
+                  onClick={() => {
+                    setBrouillon("");
+                    setRetiree(true);
+                  }}
+                >
+                  Retirer la date
+                </button>
+              ) : (
+                <span>Enregistré en fermant</span>
+              )}
+              <Popover.Close className="rounded-md px-2 py-1 font-medium text-foreground hover:bg-muted">
+                Fermer
+              </Popover.Close>
+            </div>
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }
