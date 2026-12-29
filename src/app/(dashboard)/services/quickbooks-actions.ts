@@ -304,6 +304,22 @@ async function chargerGroupe(
     const c = corr("PRODUCT", x.productId);
     if (c) articleParProduit.set(x.productId, { id: c.id, nom: c.nom, prixUnitaire: prixArticle.get(c.id) ?? null });
   }
+  // Un produit ajouté à l'ERP après le dernier rapprochement n'a aucune ligne
+  // de correspondance, même quand l'article du même nom existe déjà dans la
+  // nouvelle compagnie (« Forfait site web », 2026-12-29). On le cherche donc
+  // ici par son nom — un seul candidat, sinon on ne devine pas. Une ligne qui
+  // existe garde le dernier mot : « orphelin » ou retirée à la main, elle bloque.
+  const articles = items
+    .filter((i) => i.Type !== "Category" && i.Active !== false)
+    .map((i) => ({ id: i.Id, nom: feuille(i.FullyQualifiedName ?? i.Name) }));
+  for (const x of services) {
+    if (articleParProduit.has(x.productId)) continue;
+    if (corrs.some((c) => c.kind === "PRODUCT" && c.sourceId === x.productId)) continue;
+    const cands = candidatsAvecAlias(x.product.name, articles);
+    if (cands.length === 1) {
+      articleParProduit.set(x.productId, { ...cands[0], prixUnitaire: prixArticle.get(cands[0].id) ?? null });
+    }
+  }
 
   // Le client : par correspondance quand la source est de l'ancienne
   // compagnie, tel quel si elle est déjà de la nouvelle, par le nom sinon.
