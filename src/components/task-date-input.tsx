@@ -1,7 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
-import { toast } from "sonner";
+import { DateDifferee } from "@/components/date-differee";
 import { updateTaskDueDate } from "@/app/(dashboard)/taches/actions";
 import { cn } from "@/lib/utils";
 
@@ -19,35 +18,18 @@ export function TaskDateInput({
   days: number | null;
   daysClassName?: string;
 }) {
-  const [current, setCurrent] = useState(value ?? "");
-  const [pending, start] = useTransition();
-
   return (
     <span className="inline-flex items-center gap-1.5">
-      <input
-        type="date"
-        value={current}
-        disabled={pending}
-        aria-label="Prochaine échéance"
+      <DateDifferee
+        value={value ?? ""}
+        action={(iso) => updateTaskDueDate(taskId, iso)}
+        succes={(iso) => (iso ? `Échéance : ${iso}` : "Échéance retirée")}
+        label="Prochaine échéance"
         title="Prochaine échéance : avance automatiquement d'une période à chaque facturation."
-        onChange={(e) => {
-          const next = e.target.value;
-          const previous = current;
-          setCurrent(next);
-          start(async () => {
-            try {
-              await updateTaskDueDate(taskId, next);
-              toast.success(next ? `Échéance : ${next}` : "Échéance retirée");
-            } catch (err) {
-              setCurrent(previous);
-              toast.error(err instanceof Error ? err.message : "Échec");
-            }
-          });
-        }}
+        effacable
         className={cn(
           "h-7 rounded-md border border-input bg-transparent px-2 text-xs tabular-nums",
           "focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none",
-          pending && "opacity-50",
         )}
       />
       {days !== null && (

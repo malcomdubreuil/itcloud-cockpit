@@ -1,13 +1,12 @@
 "use client";
 
-import { useState, useTransition } from "react";
-import { toast } from "sonner";
+import { DateDifferee } from "@/components/date-differee";
 import { cn } from "@/lib/utils";
 import { updateServiceRenewalDate } from "@/app/(dashboard)/services/actions";
 
 // Échéance modifiable directement sur la carte de service. Une date saisie à la
 // main est « figée » : la synchronisation ITCloud ne la changera pas.
-// Les jours restants sont recalculés à l'écran dès la modification.
+// La date et les jours restants suivent la valeur renvoyée par le serveur.
 
 function daysUntilIso(iso: string): number | null {
   if (!iso) return null;
@@ -27,48 +26,27 @@ export function RenewalDateInput({
   manual: boolean;
   daysClassName?: string;
 }) {
-  const [current, setCurrent] = useState(value);
-  const [locked, setLocked] = useState(manual);
-  const [pending, startTransition] = useTransition();
-  const days = daysUntilIso(current);
-
-  const save = (next: string) => {
-    if (!next || next === current) return;
-    startTransition(async () => {
-      try {
-        await updateServiceRenewalDate(id, next);
-        setCurrent(next);
-        setLocked(true);
-        toast.success(
-          `Échéance : ${next} — la synchronisation ne la modifiera pas.`,
-        );
-      } catch (e) {
-        toast.error(
-          e instanceof Error ? e.message : "Impossible de modifier l'échéance",
-        );
-      }
-    });
-  };
+  const days = daysUntilIso(value);
 
   return (
     <span className="inline-flex items-center gap-1 text-xs">
       <span className="text-muted-foreground">Échéance</span>
-      <input
-        type="date"
-        defaultValue={value}
-        aria-label="Date d'échéance"
-        disabled={pending}
+      <DateDifferee
+        value={value}
+        action={(iso) => updateServiceRenewalDate(id, iso)}
+        succes={(iso) =>
+          `Échéance : ${iso} — la synchronisation ne la modifiera pas.`
+        }
+        label="Date d'échéance"
         title={
-          locked
+          manual
             ? "Échéance fixée à la main : la synchronisation ne la modifiera pas."
             : "Modifier l'échéance. La changer la fige (la synchro ne l'écrasera plus)."
         }
-        onChange={(e) => save(e.target.value)}
         className={cn(
           "h-6 rounded-md border bg-transparent px-1.5 text-xs tabular-nums",
           "focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none",
-          locked ? "border-primary/50 font-medium" : "border-input",
-          pending && "opacity-50",
+          manual ? "border-primary/50 font-medium" : "border-input",
         )}
       />
       {days !== null && (
