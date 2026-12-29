@@ -189,7 +189,7 @@ export async function ajouterRevendeur(input: {
     select: { id: true, companyName: true, isReseller: true, resellerId: true },
   });
   if (existants.length > 1) {
-    return { ok: false, erreur: `${existants.length} clients s'appellent « ${nom} » : ouvre la bonne fiche et clique « Marquer revendeur ».` };
+    return { ok: false, erreur: `${existants.length} clients s'appellent « ${nom} » : change le nom de l'un des deux sur sa fiche, puis réessaie.` };
   }
 
   let id: string;
@@ -336,10 +336,14 @@ export async function createClient(formData: FormData): Promise<void> {
     clean(formData.get("domaine")),
   );
 
+  // « C'est mon entreprise » : ses services naîtront à 0 $, sans facturation.
+  const internal = formData.get("internal") === "on";
+
   const created = await prisma.client.create({
     data: {
       tenantId: session.user.tenantId,
       companyName,
+      internal,
       mainDomainId,
       contactName: clean(formData.get("contactName")),
       phone: clean(formData.get("phone"), 50),
@@ -359,7 +363,7 @@ export async function createClient(formData: FormData): Promise<void> {
     action: "client.create_manual",
     entityType: "Client",
     entityId: created.id,
-    after: { companyName, source: "ERP", clientCode: null },
+    after: { companyName, source: "ERP", clientCode: null, internal },
   });
 
   revalidatePath("/clients");

@@ -82,6 +82,16 @@ export function NewClientButton() {
                 <Input id="nc-email" name="email" type="email" placeholder="ex. info@entreprise.ca" />
               </div>
 
+              <label className="flex items-start gap-2 text-sm">
+                <input type="checkbox" name="internal" className="mt-0.5 h-4 w-4" />
+                <span>
+                  C&apos;est mon entreprise
+                  <span className="block text-xs text-muted-foreground">
+                    Prix à 0 $, jamais facturée.
+                  </span>
+                </span>
+              </label>
+
               {/* Mode de paiement et type de facturation : retirés du formulaire
                   (Keven, 2026-10-18) — jamais remplis, et rien n'en dépend. Les
                   colonnes restent en base pour les clients synchronisés. */}

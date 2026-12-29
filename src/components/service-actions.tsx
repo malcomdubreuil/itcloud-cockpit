@@ -45,6 +45,7 @@ export function ServiceActions({
   status,
   billingMode = "INDIRECT",
   internal = false,
+  montrerFacture = true,
   qbInvoiceNo,
   clientName,
 }: {
@@ -55,11 +56,13 @@ export function ServiceActions({
   billingMode?: string;
   /** Client interne (mon entreprise) : jamais de facturation. */
   internal?: boolean;
+  /** Faux quand la page a déjà son bouton « Facturer » en haut. */
+  montrerFacture?: boolean;
   qbInvoiceNo: string | null;
   clientName: string;
 }) {
   // On ne facture pas un client interne, ni un service DIRECT (facturé par ITCloud).
-  const canBill = billingMode === "INDIRECT" && !internal;
+  const canBill = billingMode === "INDIRECT" && !internal && montrerFacture;
   const [pending, start] = useTransition();
   const [dialog, setDialog] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);

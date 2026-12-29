@@ -8,10 +8,9 @@ import { currentDivision, serviceDivisionFilter } from "@/lib/division";
 import { domainePrincipal } from "@/lib/domaine";
 import { CYCLE_MONTHS, ServiceCard } from "@/components/service-card";
 import { UrgencyDaysToggle } from "@/components/urgency-days-toggle";
-import { ResellerToggle } from "@/components/reseller-toggle";
+import { RetirerInterne, RetirerRevendeur } from "@/components/statut-client";
 import { ResellerSelect } from "@/components/reseller-select";
 import { SupprimerClient } from "@/components/supprimer-client";
-import { InternalToggle } from "@/components/internal-toggle";
 import { FacturerGroupe } from "@/components/facturer-groupe";
 import { AjouterService } from "@/components/ajouter-service";
 import { grouperPourFacturation } from "@/lib/groupe-facturation";
@@ -223,6 +222,14 @@ export default async function ClientPage({ params }: Props) {
   const groupes = grouperPourFacturation(active);
   const grouper = division !== "ITCLOUD" && groupes.length >= 2;
 
+  // Chez un revendeur, « facturer tout » toucherait la centaine de sites de ses
+  // propres clients : la facturation s'y fait groupe par groupe.
+  const facturerEnHaut =
+    !(client.isReseller && division !== "ITCLOUD") && !client.internal && nbFacturables > 0;
+  // Un bouton « Facturé » par ligne ferait double emploi. Il ne reste que si
+  // rien d'autre sur la page ne permet de facturer.
+  const factureParLigne = !facturerEnHaut && !grouper;
+
   return (
     <div className="space-y-6">
       <div>
@@ -243,17 +250,17 @@ export default async function ClientPage({ params }: Props) {
             <Badge variant="secondary">{STATUS_LABEL[client.status]}</Badge>
           )}
           <UrgencyDaysToggle clientId={client.id} urgencyDays={client.urgencyDays} />
-          {/* Chez un revendeur, « facturer tout » toucherait la centaine de
-              sites de ses propres clients : la facturation s'y fait site par
-              site, avec le bouton de chaque domaine. */}
-          {!(client.isReseller && division !== "ITCLOUD") && !client.internal && nbFacturables > 0 && (
+          {facturerEnHaut && (
             <FacturerGroupe
               clientId={client.id}
               label={`Facturer tous les services (${nbFacturables})`}
             />
           )}
-          <ResellerToggle clientId={client.id} isReseller={client.isReseller} />
-          <InternalToggle clientId={client.id} internal={client.internal} />
+          {/* Seulement sur ceux qui le sont : un revendeur s'ajoute dans
+              l'onglet Revendeurs, « mon entreprise » se coche à la création
+              du client (2026-12-29). */}
+          {client.isReseller && <RetirerRevendeur clientId={client.id} />}
+          {client.internal && <RetirerInterne clientId={client.id} />}
           {!client.isReseller && (
             <ResellerSelect
               clientId={client.id}
@@ -531,13 +538,13 @@ export default async function ClientPage({ params }: Props) {
                 )}
               </h3>
               {g.services.map((s) => (
-                <ServiceCard division={division} key={s.id} service={toCard(s)} />
+                <ServiceCard division={division} key={s.id} service={toCard(s)} montrerFacture={factureParLigne} />
               ))}
             </div>
           ))
         ) : (
           active.map((s) => (
-            <ServiceCard division={division} key={s.id} service={toCard(s)} />
+            <ServiceCard division={division} key={s.id} service={toCard(s)} montrerFacture={factureParLigne} />
           ))
         )}
       </section>

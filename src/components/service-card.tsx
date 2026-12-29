@@ -130,6 +130,7 @@ export function ServiceCard({
   service: s,
   division = "ITCLOUD",
   montrerDomaine = true,
+  montrerFacture = true,
 }: {
   service: ServiceCardData;
   division?: string;
@@ -137,6 +138,9 @@ export function ServiceCard({
    *  Un champ vide y laisserait croire que le service n'a pas de domaine, et
    *  une frappe involontaire le rattacherait à un autre site. */
   montrerDomaine?: boolean;
+  /** Faux sur la fiche client : le bouton du haut facture déjà, et sa fenêtre
+   *  permet de ne cocher qu'un service. */
+  montrerFacture?: boolean;
 }) {
   // Cote Hebergement, plusieurs champs n'ont aucun sens : le n° de facture
   // ITCloud (ces produits ne viennent pas d'ITCloud) et le cout unitaire (les
@@ -452,6 +456,7 @@ export function ServiceCard({
               status={s.status}
               billingMode={s.billingMode}
               internal={s.internal}
+              montrerFacture={montrerFacture}
               qbInvoiceNo={s.lastQbInvoiceNo}
               clientName={s.client?.companyName ?? ""}
             />
