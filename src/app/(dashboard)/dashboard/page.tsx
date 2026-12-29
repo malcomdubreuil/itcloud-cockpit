@@ -15,7 +15,7 @@ import { nommeurDeCompagnie } from "@/infrastructure/quickbooks/store";
 import { resumeCommissions } from "@/app/(dashboard)/commissions/actions";
 import { dureeDepuis } from "@/lib/commissions";
 import { venduALannee } from "@/lib/prix";
-import { estForfaitSite, forfaitParMois, taskUrgency } from "@/lib/taches";
+import { estForfaitWeb, forfaitParMois, taskUrgency } from "@/lib/taches";
 import { coteDuService, coteMensuelle } from "@/lib/cote-revendeur";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
@@ -116,7 +116,7 @@ export default async function DashboardPage() {
         where: { tenantId, division, deletedAt: null, active: true },
         select: { amount: true, cycle: true },
       }),
-      // Les forfaits de site web se facturent dans les tâches récurrentes, mais
+      // Les forfaits web (site, fiche Google) se facturent dans les tâches récurrentes, mais
       // ce sont des revenus d'hébergement : on les montre et on les compte ici.
       division === "HEBERGEMENT"
         ? prisma.recurringTask.findMany({
@@ -143,8 +143,8 @@ export default async function DashboardPage() {
     monthlyCost += (Number(s.unitCost) * s.quantity) / months;
     licenses += s.quantity;
   }
-  const forfaitsSite = tachesRaw
-    .filter((t) => estForfaitSite(t.title))
+  const forfaitsWeb = tachesRaw
+    .filter((t) => estForfaitWeb(t.title))
     .map((t) => ({
       id: t.id,
       titre: t.title,
@@ -154,9 +154,9 @@ export default async function DashboardPage() {
       urgence: taskUrgency(t.nextDueDate, t.periodDays, true),
       facture: t.lastQbInvoiceNo,
     }));
-  const forfaitsMois = forfaitsSite.reduce((t, f) => t + f.parMois, 0);
+  const forfaitsMois = forfaitsWeb.reduce((t, f) => t + f.parMois, 0);
   mrr += forfaitsMois;
-  licenses += forfaitsSite.length;
+  licenses += forfaitsWeb.length;
   // Les coûts fixes s'ajoutent au coût par licence : côté Hébergement le coût
   // unitaire est nul et tout le coût réel vit ici ; côté ITCloud c'est
   // l'inverse. Les deux mécanismes se cumulent proprement.
@@ -214,7 +214,7 @@ export default async function DashboardPage() {
           value: cad.format(commissions.total),
         }]
       : []),
-    { label: "Services actifs", value: String(activeServices.length + forfaitsSite.length) },
+    { label: "Services actifs", value: String(activeServices.length + forfaitsWeb.length) },
     { label: "Services suspendus", value: String(suspendedCount) },
     { label: "À facturer (bientôt)", value: String(yellowTotal) },
   ];
@@ -322,11 +322,11 @@ export default async function DashboardPage() {
           </Card>
         ))}
       </div>
-      {forfaitsSite.length > 0 && (
+      {forfaitsWeb.length > 0 && (
         <section className="space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="text-lg font-semibold">
-              Forfaits site web ({forfaitsSite.length})
+              Forfaits web ({forfaitsWeb.length})
               <span className="ml-2 text-sm font-normal text-muted-foreground">
                 {cad2.format(forfaitsMois)}/mois, compris dans les revenus ci-dessus
               </span>
@@ -351,7 +351,7 @@ export default async function DashboardPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y">
-                  {forfaitsSite.map((f) => (
+                  {forfaitsWeb.map((f) => (
                     <tr key={f.id} className="hover:bg-muted/40">
                       <td className="px-4 py-1.5 font-medium">{f.client}</td>
                       <td className="px-3 py-1.5 text-muted-foreground">{f.titre}</td>

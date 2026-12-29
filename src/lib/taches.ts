@@ -97,12 +97,12 @@ export function lireMontant(
   return { montant, heures: null };
 }
 
-/** Un forfait de site web (« Forfait Site web », « MAJ Site Web », « Site web
- *  Chalet »…) se facture dans les tâches, mais c'est un revenu d'hébergement :
+/** Un forfait web (« Forfait Site web », « MAJ Site Web », « Fiche
+ *  google »…) se facture dans les tâches, mais c'est un revenu d'hébergement :
  *  il compte au tableau de bord Hébergement (2026-12-29). Reconnu à son titre —
- *  les mots « site web » —, sans case à cocher de plus. */
-export function estForfaitSite(titre: string): boolean {
-  return /\bsites?[\s-]+web\b/i.test(titre);
+ *  « site web » ou « fiche Google » —, sans case à cocher de plus. */
+export function estForfaitWeb(titre: string): boolean {
+  return /\b(sites?[\s-]+web|fiches?[\s-]+google)\b/i.test(titre);
 }
 
 /** Prix d'un forfait ramené au mois. « Mensuel » vaut 12 fois par année, pas

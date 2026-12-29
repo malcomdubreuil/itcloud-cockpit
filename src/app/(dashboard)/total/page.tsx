@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { auth } from "@/auth";
 import { prisma } from "@/infrastructure/db/prisma";
 import { coteDuService, coteMensuelle } from "@/lib/cote-revendeur";
-import { estForfaitSite, forfaitParMois, yearlyRevenue } from "@/lib/taches";
+import { estForfaitWeb, forfaitParMois, yearlyRevenue } from "@/lib/taches";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
 export const metadata: Metadata = { title: "Dashboard total" };
@@ -106,7 +106,7 @@ export default async function TotalPage() {
   }
 
   // ── Tâches récurrentes ────────────────────────────────────────────────
-  // Un forfait de site web compte dans l'Hébergement, comme au Dashboard de
+  // Un forfait web compte dans l'Hébergement, comme au Dashboard de
   // cette division : il ne doit donc pas compter ici une deuxième fois.
   let ventesTaches = 0;
   let nbTaches = 0;
@@ -115,7 +115,7 @@ export default async function TotalPage() {
   let clientsForfaits = 0;
   const periodeDeTache = new Map<string, number>();
   for (const t of taches) {
-    const forfait = estForfaitSite(t.title);
+    const forfait = estForfaitWeb(t.title);
     const parMois = forfait
       ? forfaitParMois(Number(t.price), t.periodDays)
       : yearlyRevenue(Number(t.price), t.periodDays) / 12;
@@ -293,7 +293,7 @@ export default async function TotalPage() {
           </CardContent>
         </Card>
         <p className="text-xs text-muted-foreground">
-          Ventes = ce que je facture pour les services actifs, ramené au mois (les forfaits de site web
+          Ventes = ce que je facture pour les services actifs, ramené au mois (les forfaits web
           des tâches sont dans l&apos;Hébergement)
           {cote > 0 ? `, une fois la cote des revendeurs enlevée (${cad.format(cote)}/mois)` : ""}. Un client
           présent dans deux secteurs compte une seule fois dans le total. Un produit sans coût dans
